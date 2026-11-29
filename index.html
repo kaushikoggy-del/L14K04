@@ -4642,7 +4642,7 @@ If reliable sources clearly disagree with the official key, add a last line star
                 bad.map(([w, l]) => `<div class="text-xs text-gray-300"><b>${l.length}</b> keys: ${esc(w)}</div>`).join('') + `</div>`; }).join('');
         showPopup({ title: 'Key check result', type: 'info', html: `<div class="space-y-2 max-h-[60vh] overflow-y-auto">${html}</div><div class="text-xs text-gray-400">"Not available for this key" / "limit 0" means Google gives that key no access to Google Search on that model (usually a free key). "Limit reached" with a per-day name means the daily limit is used up and comes back after Google's reset. Only keys listed as working can verify.</div>` });
     };
-    const keyCool = {}, keyQFails = {};
+    const keyCool = {}, keyQFails = {}, keyBadAt = {};   // keyBadAt: keys Google rejected (invalid / expired / blocked)
     const modelOk = {};   // per key: the model that last worked (tried first next time)
     const deadModel = {};   // model -> time until it is skipped: Google answered 404 (model no longer served), so do not waste a call on it every time
     const isDead = m => (deadModel[m] || 0) > Date.now();
@@ -4659,7 +4659,12 @@ If reliable sources clearly disagree with the official key, add a last line star
         const avail = keys.filter(k => !((keyCool[k] || 0) > Date.now()));   // keys that are resting after a quota error are skipped
         const off = avail.length ? startAt % avail.length : 0;
         const order = (opts && opts.onlyKey) ? [opts.onlyKey] : avail.map((_, i) => avail[(off + i) % avail.length]);   // onlyKey = verify workers use exactly the key they leased
-        if (!order.length && keys.length) { last = new ExplErr('All Gemini keys are resting after reaching their limit', 'quota'); last.retryMs = Math.max(10000, minCoolLeft(keys)); }
+        let quotaAny = false;
+        if (!order.length && keys.length) {
+            const allBad = keys.every(k => keyBadAt[k] && (keyCool[k] || 0) > Date.now());
+            if (allBad) last = new ExplErr('Every Gemini key was rejected by Google: ' + String(lastKeyErr || '').replace(/\s+/g, ' ').slice(0, 110), 'key');
+            else { last = new ExplErr('All Gemini keys are resting after reaching their limit', 'quota'); last.retryMs = Math.max(10000, minCoolLeft(keys)); }
+        }
         for (let k = 0; k < order.length; k++) {
             const key = order[k]; let tried = 0, quotaN = 0, softN = 0;
             const allModels0 = (opts && opts.models && opts.models.length) ? opts.models : await getModels(key);   // opts.models = verify chain (best model first)
@@ -4670,7 +4675,7 @@ If reliable sources clearly disagree with the official key, add a last line star
                 for (const model of models) {
                     tried++;
                     try { const out = await callOnce(key, model, q, useSearch, opts); keyQFails[key] = 0; modelOk[memKey] = model; out.model = model; out.provider = 'gemini'; return out; }
-                    catch (e) { last = e; if (e.kind === 'quota') { quotaN++; softN++; lastQuotaMsg = String(e.message || ''); continue; } if (e.kind === 'model') { softN++; lastModelErr = String(e.message || ''); if (/^404\b/.test(String(e.message || ''))) deadModel[model] = Date.now() + 6 * 3600000; continue; } if (e.kind !== 'key') lastHard = e; if (e.kind === 'key') break; if (e.kind === 'busy' || e.kind === 'net') continue; }
+                    catch (e) { last = e; if (e.kind === 'quota') { quotaN++; softN++; quotaAny = true; lastQuotaMsg = String(e.message || ''); continue; } if (e.kind === 'model') { softN++; lastModelErr = String(e.message || ''); if (/^404\b/.test(String(e.message || ''))) deadModel[model] = Date.now() + 6 * 3600000; continue; } if (e.kind !== 'key') lastHard = e; if (e.kind === 'key') { lastKeyErr = String(e.message || ''); keyBadAt[key] = Date.now(); if (!((keyCool[key] || 0) > Date.now())) keyCool[key] = Date.now() + 15 * 60000; break; } if (e.kind === 'busy' || e.kind === 'net') continue; }
                 }
                 if (last && last.kind === 'key') break;
             }
@@ -4689,6 +4694,7 @@ If reliable sources clearly disagree with the official key, add a last line star
             }
         }
         if (last && last.kind === 'model' && lastHard) last = lastHard;   // show the real cause, not just the last model that was not found
+        if (last && last.kind === 'key' && quotaAny) { const k2 = new ExplErr('Some keys are resting after their limit and the others were rejected by Google (' + String(last.message || '').replace(/\s+/g, ' ').slice(0, 90) + ')', 'quota'); k2.retryMs = 60000; last = k2; }
         if (last && last.kind === 'quota' && !last.retryMs) last.retryMs = Math.max(10000, minCoolLeft(keys));
         // All Gemini keys are exhausted / busy: try Groq and OpenRouter keys (no web search, so no sources)
         if (geminiOnly) throw last || new ExplErr('Unknown error', 'other');
@@ -4901,7 +4907,7 @@ If reliable sources clearly disagree with the official key, keep the Answer as p
                 const e = bad[0].e; consecutiveErrors++;
                 if ((e.kind === 'quota' || e.kind === 'busy') && e.retryMs) { delay = Math.max(10000, Math.min(e.retryMs, 3600000)); lastMsg = `Keys resting after their limit - next key is back in ${Math.ceil(delay / 1000)} s (${availGeminiKeys()} of ${getKeys().length} keys ready)`; }
                 else if (e.kind === 'quota' || e.kind === 'busy') { backoff = Math.min(MAX_BACKOFF_MS, backoff ? backoff * 2 : 60000); delay = backoff; lastMsg = `Gemini is busy / limit reached - retrying in ${Math.round(backoff / 60000)} min (${String(e.message).replace(/\s+/g, ' ').slice(0, 110)})`; }
-                else if (e.kind === 'key') { delay = 10 * 60000; lastMsg = 'API key problem - check your keys in Settings'; }
+                else if (e.kind === 'key') { delay = 3 * 60000; lastMsg = 'API key problem: ' + String(e.message || '').replace(/\s+/g, ' ').slice(0, 110) + ' - press "Check keys" or fix the keys in Settings'; }
                 else { bad.forEach(r => { failCount[r.q.id] = (failCount[r.q.id] || 0) + 1; if (failCount[r.q.id] >= 3) skip.add(r.q.id); }); lastMsg = 'Last try failed (' + explainError(e.message).why + ')'; if (consecutiveErrors >= 8) { delay = 10 * 60000; consecutiveErrors = 0; } }
                 console.warn('[explanations]', e.message);
                 updateBar();
@@ -5427,7 +5433,7 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
                 errs++;
                 if ((e.kind === 'quota' || e.kind === 'busy') && e.retryMs) { delay = Math.max(10000, Math.min(e.retryMs, 3600000)); lastMsg = `Keys resting after their limit - retrying in ${Math.ceil(delay / 1000)} s`; }
                 else if (e.kind === 'quota' || e.kind === 'busy') { backoff = Math.min(MAX_BACKOFF, backoff ? backoff * 2 : 60000); delay = backoff; lastMsg = `Gemini is busy / limit reached - retrying in ${Math.round(backoff / 60000)} min (${String(e.message).replace(/\s+/g, ' ').slice(0, 90)})`; }
-                else if (e.kind === 'key') { delay = 10 * 60000; lastMsg = 'API key problem - check Settings'; }
+                else if (e.kind === 'key') { delay = 3 * 60000; lastMsg = 'API key problem: ' + String(e.message || '').replace(/\s+/g, ' ').slice(0, 110) + ' - press "Check keys" (Explanations bar) or fix the keys in Settings'; }
                 else { fails[q.id] = (fails[q.id] || 0) + 1; if (fails[q.id] >= 3) skip.add(q.id); lastMsg = 'Last try failed: ' + String(e.message).slice(0, 80); if (errs >= 8) { delay = 10 * 60000; errs = 0; } }
                 console.warn('[elimination]', e.message);
             }
