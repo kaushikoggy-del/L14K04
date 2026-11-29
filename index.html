@@ -4610,6 +4610,8 @@ If reliable sources clearly disagree with the official key, add a last line star
     }
     const keyCool = {}, keyQFails = {};
     const modelOk = {};   // per key: the model that last worked (tried first next time)
+    const deadModel = {};   // model -> time until it is skipped: Google answered 404 (model no longer served), so do not waste a call on it every time
+    const isDead = m => (deadModel[m] || 0) > Date.now();
     let lastQuotaMsg = '', lastKeyErr = '', lastModelErr = '';   // what Google last said (shown in the status bar when every key is resting)
     const minCoolLeft = keys => { const now = Date.now(); const left = keys.map(k => (keyCool[k] || 0) - now).filter(x => x > 0); return left.length ? Math.min(...left) : 0; };
     const availGeminiKeys = () => getKeys().filter(k => !((keyCool[k] || 0) > Date.now())).length;
@@ -4618,7 +4620,7 @@ If reliable sources clearly disagree with the official key, add a last line star
         const strictW = strictOn() && !(opts && opts.noSearch);                 // strict mode applies to explanations, not to elimination logic
         const geminiOnly = !!(opts && opts.geminiOnly) || strictW, needSearch = !!(opts && opts.requireSearch) || strictW;
         if (!keys.length && (geminiOnly || !getAltKeys().length)) throw new ExplErr(strictW ? 'Strict mode: add a Gemini key (web search is required)' : (altOff() ? 'No Gemini key (Groq fallback is OFF)' : 'No API key saved'), 'nokey');
-        let last = null;
+        let last = null, lastHard = null;   // lastHard = the last real problem (empty reply, timeout, 5xx...), so it is not hidden behind a later 'model not found'
         const startAt = (opts && opts.start != null) ? opts.start : keyIdx;
         const avail = keys.filter(k => !((keyCool[k] || 0) > Date.now()));   // keys that are resting after a quota error are skipped
         const off = avail.length ? startAt % avail.length : 0;
@@ -4626,14 +4628,15 @@ If reliable sources clearly disagree with the official key, add a last line star
         if (!order.length && keys.length) { last = new ExplErr('All Gemini keys are resting after reaching their limit', 'quota'); last.retryMs = Math.max(10000, minCoolLeft(keys)); }
         for (let k = 0; k < order.length; k++) {
             const key = order[k]; let tried = 0, quotaN = 0, softN = 0;
-            const allModels = (opts && opts.models && opts.models.length) ? opts.models : await getModels(key);   // opts.models = verify chain (best model first)
+            const allModels0 = (opts && opts.models && opts.models.length) ? opts.models : await getModels(key);   // opts.models = verify chain (best model first)
+            const allModels = allModels0.filter(m => !isDead(m)).length ? allModels0.filter(m => !isDead(m)) : allModels0;
             const memKey = key + ((opts && opts.models) ? '|v:' + opts.models[0] : '');
             const models = (modelOk[memKey] && allModels.includes(modelOk[memKey])) ? [modelOk[memKey], ...allModels.filter(m => m !== modelOk[memKey])] : allModels;
             for (const useSearch of ((opts && opts.noSearch) ? [false] : needSearch ? [true] : [true, false])) {
                 for (const model of models) {
                     tried++;
                     try { const out = await callOnce(key, model, q, useSearch, opts); keyQFails[key] = 0; modelOk[memKey] = model; out.model = model; out.provider = 'gemini'; return out; }
-                    catch (e) { last = e; if (e.kind === 'quota') { quotaN++; softN++; lastQuotaMsg = String(e.message || ''); continue; } if (e.kind === 'model') { softN++; lastModelErr = String(e.message || ''); continue; } if (e.kind === 'key') break; if (e.kind === 'busy' || e.kind === 'net') continue; }
+                    catch (e) { last = e; if (e.kind === 'quota') { quotaN++; softN++; lastQuotaMsg = String(e.message || ''); continue; } if (e.kind === 'model') { softN++; lastModelErr = String(e.message || ''); if (/^404\b/.test(String(e.message || ''))) deadModel[model] = Date.now() + 6 * 3600000; continue; } if (e.kind !== 'key') lastHard = e; if (e.kind === 'key') break; if (e.kind === 'busy' || e.kind === 'net') continue; }
                 }
                 if (last && last.kind === 'key') break;
             }
@@ -4651,6 +4654,7 @@ If reliable sources clearly disagree with the official key, add a last line star
                 if (!quotaN) { last = new ExplErr(String(lastModelErr || 'No usable model for this key'), 'quota'); }   // lets the pool rest the key instead of failing the question
             }
         }
+        if (last && last.kind === 'model' && lastHard) last = lastHard;   // show the real cause, not just the last model that was not found
         if (last && last.kind === 'quota' && !last.retryMs) last.retryMs = Math.max(10000, minCoolLeft(keys));
         // All Gemini keys are exhausted / busy: try Groq and OpenRouter keys (no web search, so no sources)
         if (geminiOnly) throw last || new ExplErr('Unknown error', 'other');
@@ -4718,10 +4722,14 @@ Then a blank line, then the final explanation (the corrected one, or the draft u
 If reliable sources clearly disagree with the official key, keep the Answer as per the key and add a last line starting "Note:".`;
     }
     async function verifyOne(q, key) {
-        const e = explMap[q.id];
-        const out = await limited(q, { prompt: buildVerifyPrompt(q, e), requireSearch: true, geminiOnly: true, maxTokens: 8192, models: verifyChain(), onlyKey: key, gap: 0 });   // 8192: thinking models spend part of the limit on reasoning
-        const m = out.text.match(/^\s*VERDICT:\s*(OK|FIXED)\b[\s\-\u2013:]*(.*)$/im);
-        if (!m) throw new ExplErr('Verifier reply had no VERDICT line', 'other');
+        const e = explMap[q.id], prompt = buildVerifyPrompt(q, e);
+        let chain = verifyChain(), out = null, m = null, bad = '';
+        for (let attempt = 0; attempt < 3 && !m && chain.length; attempt++) {   // a model that answers in the wrong format is left out and the next model is tried for the SAME question
+            out = await limited(q, { prompt, requireSearch: true, geminiOnly: true, maxTokens: 8192, models: chain, onlyKey: key, gap: 0 });   // 8192: thinking models spend part of the limit on reasoning
+            m = out.text.match(/^[\s*#>_`-]*verdict\s*[:\-\u2013\u2014]\s*\**\s*(OK|FIXED)\b[\s\-\u2013\u2014:*_`]*(.*)$/im);   // also accepts **VERDICT: OK** and similar markdown
+            if (!m) { bad = out.model; chain = chain.filter(x => x !== out.model); }
+        }
+        if (!m) throw new ExplErr('Verifier reply had no VERDICT line' + (bad ? ' (' + bad + ')' : ''), 'other');
         const fixed = m[1].toUpperCase() === 'FIXED';
         const body = out.text.slice(m.index + m[0].length).trim();
         if (fixed && body.length < 40) throw new ExplErr('Verifier returned no corrected text', 'other');
@@ -4755,6 +4763,7 @@ If reliable sources clearly disagree with the official key, keep the Answer as p
         updateBar();
     };
     const VERIFY_MAX_LANES = 15; let verifyPerKey = 1;   // requests allowed at the same time on ONE key (set automatically from the number of keys)
+    const skipFor = id => { vskip.add(id); setTimeout(() => { vskip.delete(id); vfail[id] = 0; }, 15 * 60000); };   // a question that failed 3 times is skipped for 15 minutes only (was: until the page is reloaded)
     const keyLease = {}; let leaseRR = 0;
     function leaseKey() {
         const ks = getKeys(), now = Date.now();
@@ -4791,11 +4800,16 @@ If reliable sources clearly disagree with the official key, keep the Answer as p
                     if (e.kind === 'quota') { if (!((keyCool[key] || 0) > now)) keyCool[key] = now + 60000; }      // this key rests; the question is retried on another key
                     else if (e.kind === 'key') { keyCool[key] = now + 3600000; lastKeyErr = String(e.message || ''); }   // bad / blocked key: leave it out for an hour
                     else if (e.kind === 'busy') keyCool[key] = now + 20000;                                           // Gemini overloaded: short rest, retry elsewhere
+                    else if (e.kind === 'net' || e.kind === 'empty') {   // timeout / empty reply: not a reason to stop. This key rests a little, the question is retried (on any key)
+                        keyCool[key] = now + 15000;
+                        vfail[vq.id] = (vfail[vq.id] || 0) + 1; if (vfail[vq.id] >= 5) skipFor(vq.id);
+                        lastMsg = 'Gemini was slow or sent an empty reply (' + String(e.message).slice(0, 80) + ') - retrying';
+                    }
                     else {
                         consecutiveErrors++;
-                        vfail[vq.id] = (vfail[vq.id] || 0) + 1; if (vfail[vq.id] >= 3) vskip.add(vq.id);
-                        lastMsg = 'Verification failed on one question (' + String(e.message).slice(0, 70) + ') - continuing';
-                        if (consecutiveErrors >= 8) st.stop = { type: 'many' };
+                        vfail[vq.id] = (vfail[vq.id] || 0) + 1; if (vfail[vq.id] >= 3) skipFor(vq.id);
+                        lastMsg = 'Verification failed on one question (' + String(e.message).slice(0, 110) + ') - trying the next one';
+                        if (consecutiveErrors >= 12) st.stop = { type: 'many', why: String(e.message).replace(/\s+/g, ' ').slice(0, 150) };
                     }
                 } finally { releaseKey(key); inflight.delete(vq.id); }
             }
@@ -4829,7 +4843,7 @@ If reliable sources clearly disagree with the official key, keep the Answer as p
                     delay = sp.ms;
                     const why = lastKeyErr && !lastQuotaMsg ? ' | Key error: ' + lastKeyErr.replace(/\s+/g, ' ').slice(0, 140) : (lastQuotaMsg ? ' | Google said: ' + lastQuotaMsg.replace(/\s+/g, ' ').slice(0, 320) : (lastModelErr ? ' | Model error: ' + lastModelErr.replace(/\s+/g, ' ').slice(0, 260) : ''));
                     lastMsg = `Verifying - all keys resting after their limit, next key back in ${Math.ceil(delay / 1000)} s (${availGeminiKeys()} of ${getKeys().length} keys ready)${why}`;
-                } else { delay = 10 * 60000; consecutiveErrors = 0; }
+                } else { delay = 2 * 60000; consecutiveErrors = 0; lastMsg = 'Verification paused for 2 minutes after many failures in a row. Last problem: ' + (sp.why || 'unknown') + '. It starts again by itself.'; }
                 updateBar();
                 return;
             }
