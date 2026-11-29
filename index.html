@@ -7010,6 +7010,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
             else if (t === 'ca-import-file') { importFile(e.target.files[0]); return; }
             else if (t === 'ca-src-file') { onFiles(e.target.files); return; }
             else if (e.target.dataset && e.target.dataset.ref) { const sr = srcs.find(x => x.id === e.target.dataset.ref); if (sr) { sr.ref = e.target.checked; putMany('srcs', [sr]).catch(() => {}); } ui.dropCache = true; render(); return; }
+            else if (t === 'ca-redo-old') { sst.redoOld = e.target.checked; render(); if (sst.auto) kickAuto(); return; }
             else if (t === 'ca-stype') { sst.type = e.target.value; try { localStorage.setItem('ca_src_type_sel', sst.type); } catch (x) {} return; }
             else if (e.target.dataset && e.target.dataset.sid) { const sr = srcs.find(x => x.id === e.target.dataset.sid); if (sr) { sr.type = e.target.value === 'Untyped' ? '' : e.target.value; putMany('srcs', [sr]).catch(() => {}); } render(); return; }
             else return;
@@ -7031,8 +7032,9 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
         else if (a === 'ftype') { sst.fType = b.dataset.v; render(); }
         else if (a === 'addtype') pop({ title: 'New material type', type: 'info', html: '<div class="text-xs text-gray-400">For example: Monthly magazine name, a coaching module, a YouTube notes pack.</div><input id="ca-newtype" maxlength="30" placeholder="Type name" class="w-full bg-black/40 border border-gray-600 rounded-lg px-3 py-2 text-sm text-gray-100"><div class="flex gap-2"><button type="button" id="ca-yes" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold">Add</button><button type="button" id="ca-no" class="px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-bold">Cancel</button></div>',
             onOpen: (box, close) => { box.querySelector('#ca-no').onclick = close; box.querySelector('#ca-yes').onclick = () => { const v = box.querySelector('#ca-newtype').value.trim().slice(0, 30); if (v && !allTypes().some(t => t.toLowerCase() === v.toLowerCase())) { try { localStorage.setItem('ca_src_types_v1', JSON.stringify(loadCustom().concat([v]))); } catch (x) {} } if (v) { sst.type = allTypes().find(t => t.toLowerCase() === v.toLowerCase()) || v; try { localStorage.setItem('ca_src_type_sel', sst.type); } catch (x) {} } close(); render(); }; } });
-        else if (a === 'makenotes') makeNotes(id);
-        else if (a === 'srcstop') { sst.stop = true; render(); }
+        else if (a === 'makenotes') { const sr = srcs.find(x => x.id === id); if (sr && srcLeft(sr) === 0) askConfirm('Make the notes again?', `<div class="text-sm">This reads <b>${esc(sr.name)}</b> again with the full explanation format (${sr.chunks.length} AI calls) and replaces its old notes part by part. Old notes are kept for any part where nothing new comes back.</div>`, 'Make again', () => makeNotes(id, { redo: true })); else makeNotes(id); }
+        else if (a === 'autonotes') toggleAuto();
+        else if (a === 'srcstop') { sst.stop = true; sst.auto = false; sst.autoMsg = 'Stopped.'; render(); }
         else if (a === 'organise') organise(b.dataset.g, b.dataset.s, b.dataset.t);
         else if (a === 'dlnotes') downloadSourceNotes();
         else if (a === 'delnote') { try { await delOne('notes', id); notes = notes.filter(n => n.id !== id); } catch (err) { pop({ title: 'Could not delete', type: 'error', html: `<div>${esc(err.message)}</div>` }); } render(); }
@@ -7086,7 +7088,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
     const allTypes = () => Array.from(new Set(SRC_TYPES.concat(loadCustom(), srcs.map(x => x.type).filter(Boolean))));
     const typeOfSrc = id => ((srcs.find(x => x.id === id) || {}).type) || 'Untyped';
     const nbKey = (gs, sub, tp, ft) => 'nb:' + gs + '|' + sub + '|' + tp + (ft && ft !== 'ALL' ? '#' + ft : '');
-    const sst = { type: (() => { try { return localStorage.getItem('ca_src_type_sel') || 'Magazine'; } catch (e) { return 'Magazine'; } })(), fType: 'ALL', busy: false, stop: false, msg: '', paste: '', pasteName: '', orgBusy: '' };
+    const sst = { type: (() => { try { return localStorage.getItem('ca_src_type_sel') || 'Magazine'; } catch (e) { return 'Magazine'; } })(), fType: 'ALL', busy: false, stop: false, msg: '', paste: '', pasteName: '', orgBusy: '', auto: false, autoRun: false, redoOld: false, autoMsg: '', lastErr: '' };
     const mArr = prompt => { const f = window.mainsApi && window.mainsApi.callBatch; if (!f) return Promise.reject(new Error('The AI engine is not ready. Reload the page.')); return f([{ text: prompt }], 'Source notes', false); };
     async function readPdf(file) {
         if (!window.pdfjsLib) throw new Error('The PDF reader did not load. Check your internet and reload the page.');
@@ -7135,13 +7137,13 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
         }
         sst.busy = false; sst.msg = added ? `${added} source(s) added. Press "Make notes" on each.` : '';
         if (problems.length) pop({ title: added ? 'Added, with a note' : 'Could not add', type: added ? 'warn' : 'error', html: `<div class="space-y-1 text-sm">${problems.map(x => `<div>${esc(x)}</div>`).join('')}</div>` });
-        render();
+        render(); if (sst.auto) kickAuto();
     }
     async function addPasted() {
         const t = sst.paste.trim(); if (t.length < 300) { pop({ title: 'Paste more text', type: 'warn', html: '<div>Paste at least a few paragraphs of the article or magazine text.</div>' }); return; }
         try { await addSource((sst.pasteName.trim() || 'Pasted text ' + new Date().toLocaleDateString('en-IN')), 'text', t.match(/[\s\S]{1,3500}/g) || [], 0); sst.paste = ''; sst.pasteName = ''; sst.msg = 'Source added. Press "Make notes".'; }
         catch (e) { pop({ title: 'Could not add', type: 'error', html: `<div>${esc(e.message)}</div>` }); }
-        render();
+        render(); if (sst.auto) kickAuto();
     }
     function catalog() { const tx = taxonomy(); return SRC_GS.map(g => (tx[g] || []).map(s => `${g} > ${s.name}: ${s.topics.join(' | ')}`).join('\n')).join('\n') + '\n(ESSAY = Essay paper themes: use gs "ESSAY", subject "Essay themes" and the exact theme as topic, for philosophical / general / quote-type or broad-theme material that fits an Essay theme better than a GS topic. A note may belong to a GS topic or an Essay theme, whichever suits it best.)'; }
     const COACHING = /\b(?:vision\s*ias|drishti|insights\s*ias|shankar\s*ias|forum\s*ias|vajiram(?:\s*(?:and|&)\s*ravi)?|byju'?s|unacademy|studyiq|clear\s*ias|next\s*ias|pw\s*only\s*ias|physics\s*wallah|sriram|sri\s*ram|chahal|plutus|iasbaba|ias\s*baba|lukmaan|rau'?s\s*ias|cava|satvik\s*bhan|offline\s*batch)\b/ig;
@@ -7189,9 +7191,13 @@ Return ONLY a JSON array of strings: ["Article title 1", "Article title 2"]`;
         return arr.map(x => typeof x === 'string' ? x : (x && (x.title || x.name)) || '').map(x => String(x).trim()).filter(x => x.length > 3 && x.length < 160).slice(0, 150);
     }
     const arrStr = (x, n) => (Array.isArray(x) ? x : []).map(v => String(v || '').trim()).filter(Boolean).slice(0, n);
-    async function makeNotes(srcId) {
+    async function makeNotes(srcId, opts) {
         const src = srcs.find(x => x.id === srcId); if (!src || sst.busy) return;
-        sst.busy = true; sst.stop = false; const tx = taxonomy(); let got = 0, failed = 0, doneNow = 0;
+        // redo = remake a source that was already fully read: the old notes of each part are replaced when the new ones arrive (and kept if nothing new comes back)
+        const redo = !!(opts && opts.redo) || src.redo === true;
+        if (redo && src.done.length >= src.chunks.length) src.done = [];
+        if (redo) { src.redo = true; try { await putMany('srcs', [src]); } catch (e) {} }
+        sst.busy = true; sst.stop = false; sst.lastErr = ''; const tx = taxonomy(); let got = 0, failed = 0, doneNow = 0;
         if (src.type === 'Magazine' && !src.index) { sst.msg = `${src.name}: finding the magazine index...`; render(); try { src.index = await findIndex(src); await putMany('srcs', [src]); } catch (e) { src.index = null; sst.busy = false; sst.msg = 'Could not read the magazine index: ' + String(e.message || e).slice(0, 140) + ' Press "Make notes" again.'; render(); return; } }
         const todo = src.chunks.map((c, i) => i).filter(i => !src.done.includes(i)), total = src.chunks.length;
         const queue = todo.slice();
@@ -7212,8 +7218,11 @@ Return ONLY a JSON array of strings: ["Article title 1", "Article title 2"]`;
                         if (!sub) { gs = gs || 'GS2'; sub = String(x.subject || 'Other').trim() || 'Other'; }
                         recs.push({ id: 'nt_' + hash(src.id + '|' + i + '|' + norm(title)), srcId: src.id, srcName: src.name, explain: cleanLine(x.explain, strip), pages: ch.a === ch.b ? 'p. ' + ch.a : 'pp. ' + ch.a + '-' + ch.b, gs, subject: sub, topic, title, facts, staticLink: String(x.staticLink || '').trim(), valueAddition: arrStr(x.valueAddition, 4).map(f => cleanLine(f, strip)).filter(Boolean), prelimsFacts: arrStr(x.prelimsFacts, 5).map(f => cleanLine(f, strip)).filter(Boolean), likelyQuestion: cleanLine(x.likelyQuestion, strip), ts: Date.now() });
                     });
-                    if (recs.length) { await putMany('notes', recs); recs.forEach(r => { const k = notes.findIndex(n => n.id === r.id); if (k >= 0) notes[k] = r; else notes.push(r); }); }
-                    got += recs.length; src.done.push(i); src.notes = notes.filter(n => n.srcId === src.id).length; await putMany('srcs', [src]); doneNow++;
+                    if (recs.length) {
+                        if (redo) { const pg = ch.a === ch.b ? 'p. ' + ch.a : 'pp. ' + ch.a + '-' + ch.b, keep = new Set(recs.map(r => r.id)), old = notes.filter(n => n.srcId === src.id && n.pages === pg && !keep.has(n.id)); for (const o of old) { await delOne('notes', o.id); notes.splice(notes.indexOf(o), 1); } }
+                        await putMany('notes', recs); recs.forEach(r => { const k = notes.findIndex(n => n.id === r.id); if (k >= 0) notes[k] = r; else notes.push(r); });
+                    }
+                    got += recs.length; src.done.push(i); if (src.done.length >= total) src.redo = false; src.notes = notes.filter(n => n.srcId === src.id).length; await putMany('srcs', [src]); doneNow++;
                 } catch (e) { failed++; console.warn('[notes]', e.message); sst.lastErr = String(e.message || e).slice(0, 160); }
                 upd();
             }
@@ -7222,6 +7231,51 @@ Return ONLY a JSON array of strings: ["Article title 1", "Article title 2"]`;
         sst.busy = false; const stopped = sst.stop; sst.stop = false;
         sst.msg = `${stopped ? 'Stopped' : 'Done'}: ${src.name} - ${src.done.length} of ${total} parts read, ${notes.filter(n => n.srcId === src.id).length} notes.${failed ? ' ' + failed + ' part(s) failed (' + (sst.lastErr || '') + '). Press "Make notes" again to retry them.' : ''}`;
         render();
+    }
+    // ---------- one switch for ALL uploaded sources: ON = notes keep being made for every source (and for sources added later); OFF = stops ----------
+    const srcLeft = s => s.chunks.length - s.done.length;
+    const needsUpgrade = s => notes.some(n => n.srcId === s.id && !n.explain);   // notes made before the simple-words explanation existed
+    function askConfirm(title, html, label, fn) {
+        pop({ title, type: 'warn', html: html + `<div class="flex gap-2"><button type="button" id="ca-yes" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold">${esc(label)}</button><button type="button" id="ca-no" class="px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-bold">Cancel</button></div>`, onOpen: (box, close) => { box.querySelector('#ca-no').onclick = close; box.querySelector('#ca-yes').onclick = () => { close(); fn(); }; } });
+    }
+    async function autoLoop() {
+        if (sst.autoRun) return; sst.autoRun = true; const skip = new Set(); let madeAny = false, limit = '', skipped = 0;
+        render();
+        try {
+            while (sst.auto) {
+                while (sst.busy && sst.auto) await new Promise(r => setTimeout(r, 700));   // a manual run / file reading is going on: wait for it
+                if (!sst.auto) break;
+                const byAge = srcs.slice().sort((a, b) => a.ts - b.ts);
+                let next = byAge.find(x => !skip.has(x.id) && srcLeft(x) > 0), redo = false;
+                if (!next && sst.redoOld) { next = byAge.find(x => !skip.has(x.id) && srcLeft(x) === 0 && needsUpgrade(x)); redo = !!next; }
+                if (!next) break;
+                const before = next.done.length; sst.autoMsg = `Working on: ${next.name}`; render();
+                await makeNotes(next.id, { redo });
+                if (!sst.auto) break;
+                const progressed = redo ? true : next.done.length > before;
+                if (redo) skip.add(next.id);
+                if (progressed) madeAny = true;
+                else { skip.add(next.id); skipped++; if (/429|quota|resting|rate limit|limit reached|busy|503/i.test(String(sst.lastErr || ''))) { limit = sst.lastErr; break; } }
+            }
+        } finally { sst.autoRun = false; }
+        if (limit) { sst.auto = false; sst.autoMsg = 'Stopped: the AI limit is reached. Switch it ON again later; nothing is lost.'; }
+        else if (sst.auto) sst.autoMsg = skipped ? `${skipped} source(s) could not be read (see the message above). The rest are done.` : (madeAny ? 'All sources are read and have notes. New files you add will be done automatically.' : 'Nothing left to do. New files you add will be done automatically.');
+        else sst.autoMsg = 'Switched OFF.';
+        render();
+    }
+    const kickAuto = () => { if (sst.auto && !sst.autoRun) autoLoop(); };
+    function toggleAuto() {
+        sst.auto = !sst.auto;
+        if (sst.auto) { sst.autoMsg = ''; if (!srcs.length) { sst.autoMsg = 'ON - add a file and its notes will be made automatically.'; render(); return; } autoLoop(); }
+        else { sst.stop = true; sst.autoMsg = sst.busy ? 'Switching OFF after the parts being read now...' : 'Switched OFF.'; render(); }
+    }
+    function autoBar() {
+        const left = srcs.filter(x => srcLeft(x) > 0).length, up = srcs.filter(x => srcLeft(x) === 0 && needsUpgrade(x)).length, on = sst.auto, working = on && sst.autoRun;
+        let h = `<button type="button" data-ca="autonotes" class="px-3 py-1.5 rounded-lg font-bold text-xs border ${on ? 'bg-emerald-600 text-white border-emerald-400' : 'border-gray-500 text-gray-200 hover:bg-white/5'}" title="ON: notes are made for every uploaded source, one after another, and for files you add later. OFF: stops."><i class="fa-solid ${working ? 'fa-spinner fa-spin' : 'fa-power-off'}"></i> ${on ? (working ? 'Making notes for ALL sources: ON' : 'Notes for ALL sources: ON') : 'Make notes for ALL sources: OFF'}</button>`;
+        h += `<span class="text-[11px] text-gray-400">${left ? left + ' source' + (left > 1 ? 's' : '') + ' not fully read' : (srcs.length ? 'every source is fully read' : '')}</span>`;
+        if (up) h += `<label class="flex items-center gap-1 text-[11px] text-amber-300 cursor-pointer" title="These sources were read before the simple-words explanation existed. Their notes are made again, part by part, and replace the old ones."><input type="checkbox" id="ca-redo-old" ${sst.redoOld ? 'checked' : ''}> Also remake old notes that have no simple explanation (${up} source${up > 1 ? 's' : ''})</label>`;
+        if (sst.autoMsg) h += `<span class="text-[11px] text-violet-300">${esc(sst.autoMsg)}</span>`;
+        return h;
     }
     // stage 2: arrange the notes of one topic by the dimensions UPSC has asked (PYQ themes) + new angles
     function pyqContext(gs, sub, topic) {
@@ -7245,8 +7299,8 @@ Below are NOTES the aspirant made from their own sources (numbered). Turn them i
 ${ctx.dims.length ? 'Dimensions UPSC has already asked in past Mains papers on this topic: ' + ctx.dims.join(' | ') : 'No past-question dimensions are saved for this topic. That is fine - the topic only needs to connect to the UPSC syllabus.'}
 ${ctx.stems.length ? 'Recent past questions on this topic (to see how UPSC frames it and links it to the static part):\n' + ctx.stems.join('\n') : ''}
 How to arrange:
-- Make 4 to 10 headed sections. Where a past dimension fits the notes, use it as the heading and set "kind":"pyq". Where the notes support an angle UPSC has not asked, set "kind":"new" and say in "answerUse" how UPSC could frame it by linking it to the static part. For everything else use natural structural headings such as Background / Key facts and data / Constitutional and legal provisions / Institutions and schemes / Issues and challenges / Government measures / Way forward / Value addition with "kind":"general". If any note has crisp MCQ-type facts, add one section "For Prelims" with "kind":"prelims".
-- Under each heading write short, crisp, point-wise bullets (each at most 25 words). Put the most exam-important facts first. Merge duplicates from different notes. Keep numbers, years and names exactly as in the notes.
+- Make 5 to 11 headed sections. The FIRST section must be headed "In simple words" (kind general): 5 to 8 plain-English sentences that explain what this topic or issue is, the background, how it works and why it matters, so that a normal reader with no prior knowledge understands it. Explain technical terms in brackets. The only content allowed from outside the notes is a short, standard definition of a basic term. Where a past dimension fits the notes, use it as the heading and set "kind":"pyq". Where the notes support an angle UPSC has not asked, set "kind":"new" and say in "answerUse" how UPSC could frame it by linking it to the static part. For everything else use natural structural headings such as Background / Key facts and data / Constitutional and legal provisions / Institutions and schemes / Issues and challenges / Government measures / Way forward / Value addition with "kind":"general". If any note has crisp MCQ-type facts, add one section "For Prelims" with "kind":"prelims".
+- Under each heading write clear point-wise bullets as complete sentences (each at most 40 words), explaining each fact enough to be understood on its own. Put the most exam-important facts first. Merge duplicates from different notes. Keep numbers, years and names exactly as in the notes.
 - Use ONLY facts from the notes - add nothing from outside - and include only information that matters for UPSC. Cite the note numbers each point comes from.
 - "staticLink": the static syllabus concept to connect to (can be empty for pure fact sections). "answerUse": one line on how to use the points in an answer (can be empty).
 NOTES:
@@ -7255,7 +7309,7 @@ ${refBlockFor(gs, sub, topic, body)}
 Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelims","points":[{"text":"","n":[1]}],"staticLink":"","answerUse":""}]`;
         try {
             const arr = await mArr(prompt);
-            const items = arr.filter(a => a && a.dimension && Array.isArray(a.points)).slice(0, 14).map(a => ({ dimension: String(a.dimension).trim(), kind: ['pyq', 'new', 'prelims'].includes(a.kind) ? a.kind : (a.isNew === true ? 'new' : 'general'), isNew: a.kind === 'new' || a.isNew === true, points: a.points.map(p => ({ text: String((p && (p.text || p.point)) || (typeof p === 'string' ? p : '')).trim(), n: (Array.isArray(p && p.n) ? p.n : []).map(Number).filter(v => v >= 1 && v <= body.length) })).filter(p => p.text).slice(0, 8), staticLink: String(a.staticLink || '').trim(), answerUse: String(a.answerUse || '').trim() })).filter(a => a.points.length);
+            const items = arr.filter(a => a && a.dimension && Array.isArray(a.points)).slice(0, 14).map(a => ({ dimension: String(a.dimension).trim(), kind: ['pyq', 'new', 'prelims'].includes(a.kind) ? a.kind : (a.isNew === true ? 'new' : 'general'), isNew: a.kind === 'new' || a.isNew === true, points: a.points.map(p => ({ text: String((p && (p.text || p.point)) || (typeof p === 'string' ? p : '')).trim(), n: (Array.isArray(p && p.n) ? p.n : []).map(Number).filter(v => v >= 1 && v <= body.length) })).filter(p => p.text).slice(0, 10), staticLink: String(a.staticLink || '').trim(), answerUse: String(a.answerUse || '').trim() })).filter(a => a.points.length);
             if (!items.length) throw new Error('The AI returned nothing usable. Try again.');
             const rec = { key: k, items, srcNotes: body.map(n => ({ t: n.title, s: n.srcName, p: n.pages })), n: list.length, ts: Date.now() }; await putMany('meta', [rec]); meta[k] = rec;
         } catch (e) { pop({ title: 'Could not arrange the notes', type: 'error', html: `<div>${esc(String(e.message || e).slice(0, 300))}</div>` }); }
@@ -7267,7 +7321,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         const fl = notes.filter(n => (ui.gs === 'ALL' || n.gs === ui.gs) && inType(n.srcId) && (ui.subject === 'ALL' || n.subject === ui.subject) && (ui.topic === 'ALL' || n.topic === ui.topic) && (!ui.q || norm(n.title + ' ' + n.facts.join(' ')).includes(norm(ui.q))));
         const chipBtn = (v, label, n) => `<button type="button" data-ca="ftype" data-v="${esc(v)}" class="px-2.5 py-1 rounded-lg border ${ft === v ? 'bg-emerald-600 text-white border-emerald-400' : 'border-gray-600 text-gray-300'}">${esc(label)} (${n})</button>`;
         let h = `<div class="flex flex-wrap items-center gap-1.5 text-[11px]"><span class="text-gray-400 mr-1">Show material:</span>${chipBtn('ALL', 'All', srcs.length)}${tys.map(t => chipBtn(t, t, srcs.filter(x => x.type === t).length)).join('')}${srcs.some(x => !x.type) ? chipBtn('Untyped', 'Untyped', srcs.filter(x => !x.type).length) : ''}</div><div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-3 text-xs text-gray-300">
-            <div class="text-sm font-bold text-emerald-300"><i class="fa-solid fa-book-open-reader"></i> My Sources - your own magazines, PIB, newspapers</div>
+            <div class="flex flex-wrap items-center gap-3"><div class="text-sm font-bold text-emerald-300"><i class="fa-solid fa-book-open-reader"></i> My Sources - your own magazines, PIB, newspapers</div>${autoBar()}</div>
             <div class="text-gray-400">Add PDFs (or paste text). The AI reads only what is inside them and makes topic-wise notes: facts, the static link, value addition, Prelims facts and a likely question. Then it can arrange a topic's notes into structured, point-wise revision notes - using the dimensions UPSC has asked in past Mains papers where they fit, and new angles or plain syllabus-linked headings where they don't. Nothing outside your sources is added.</div>
             <div class="flex flex-wrap items-center gap-2"><span class="text-gray-400">Material type for what you add:</span><select id="ca-stype" class="${sel}">${tys.map(t => `<option value="${esc(t)}" ${sst.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select><button type="button" data-ca="addtype" class="text-sky-300 hover:underline"><i class="fa-solid fa-plus"></i> New type</button></div>
             <div class="flex flex-wrap items-center gap-3"><button type="button" data-ca="addfiles" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold" ${sst.busy ? 'disabled style="opacity:.5"' : ''}><i class="fa-solid fa-file-arrow-up"></i> Add PDF / text files</button><input type="file" id="ca-src-file" accept=".pdf,.txt,.md,application/pdf,text/plain" multiple class="hidden"><span class="text-violet-300">${esc(sst.msg)}</span>${sst.busy && srcs.length ? '<button type="button" data-ca="srcstop" class="px-3 py-1.5 bg-red-600 text-white rounded-lg font-bold">Stop</button>' : ''}</div>
