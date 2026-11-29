@@ -6657,7 +6657,9 @@ Reply ONLY with a JSON array: [{"dimension":"","why":"","kind":"static","hook":"
     const START = '2026-06';
     const MN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     const GS_LIST = ['GS1', 'GS2', 'GS3', 'GS4'];
-    const GS_NAME = { GS1: 'GS1 - History, Geography & Society', GS2: 'GS2 - Polity, Governance, Social Justice & IR', GS3: 'GS3 - Economy, Technology, Environment & Security', GS4: 'GS4 - Ethics, Integrity & Aptitude' };
+    const ESSAY_T = ['On Change, Permanence & Identity', 'On Reality, Perception & Truth', 'On Action, Risk & Potential', 'On The Nature of Happiness & The Good Life', 'On Simplicity, Purpose & The Journey', 'On Knowledge & Wisdom', 'On Humanity & Values', 'On Power & Responsibility', 'On Justice & Charity', 'On Choice, Wrong & Right', 'On Religion, Belief & Faith', 'On Education, Creative Thinking & Innovation', 'Democratic Governance & Information', 'International Relations, Geopolitics & Security', 'Science, Technology & the Future', 'Economic Growth, Development & Inequality', 'Environment, Ecology & Sustainable Civilisations', 'Contemporary Social Dynamics'];
+    const GS_NAME = { ALL: 'All papers (GS1-GS4 + Essay)', GS1: 'GS1 - History, Geography & Society', GS2: 'GS2 - Polity, Governance, Social Justice & IR', GS3: 'GS3 - Economy, Technology, Environment & Security', GS4: 'GS4 - Ethics, Integrity & Aptitude', ESSAY: 'Essay - 18 themes' };
+    const FILTER_GS = ['ALL', 'GS1', 'GS2', 'GS3', 'GS4', 'ESSAY'], SRC_GS = ['GS1', 'GS2', 'GS3', 'GS4', 'ESSAY'];
     const pad = n => String(n).padStart(2, '0');
     const norm = x => String(x || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
     const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
@@ -6681,6 +6683,7 @@ Reply ONLY with a JSON array: [{"dimension":"","why":"","kind":"static","hook":"
         let syl = {}; try { syl = JSON.parse(localStorage.getItem('mains_syllabus_v1')) || {}; } catch (e) {}
         const out = {};
         GS_LIST.forEach(g => { const subs = ((syl[g] && syl[g].subjects) || []).filter(x => x && x.name); out[g] = subs.length ? subs.map(x => ({ name: x.name, topics: (x.topics || []).filter(Boolean) })) : DEFAULT_TAX[g]; });
+        out.ESSAY = [{ name: 'Essay themes', topics: ESSAY_T }];
         return out;
     }
 
@@ -6822,6 +6825,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
     async function runScan() {
         if (ui.scan.running) return;
         if (ui.subject === 'ALL') { pop({ title: 'Pick a subject first', type: 'warn', html: '<div>Choose a GS paper and a subject in the filters, then press Scan. The scan reads one subject at a time so the results stay accurate.</div>' }); return; }
+        if (ui.gs === 'ALL' || ui.gs === 'ESSAY') { pop({ title: 'Pick one GS paper', type: 'warn', html: '<div>The news scan works on one GS paper and one subject at a time. Choose GS1, GS2, GS3 or GS4 and a subject.</div>' }); return; }
         const gs = ui.gs, sub = ui.subject, months = ui.scanMonth === 'ALL' ? monthList() : [ui.scanMonth];
         ui.scan = { running: true, stop: false, msg: 'Starting...', done: 0, total: months.length }; render();
         let added = 0, updated = 0, stoppedFor = '';
@@ -6893,7 +6897,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
     const sel = 'bg-black/30 border border-gray-600 rounded-lg px-2 py-1 text-xs text-gray-200';
     function filtered() {
         const q = norm(ui.q);
-        let l = issues.filter(i => i.gs === ui.gs && (ui.subject === 'ALL' || i.subject === ui.subject) && (ui.topic === 'ALL' || i.topic === ui.topic) && (ui.month === 'ALL' || i.month === ui.month || (i.updates || []).some(u => u.month === ui.month)) && (ui.kind === 'ALL' || (ui.kind === 'M' ? !(i.prelims || (i.brief && i.brief.prelimsRelevant)) : (i.prelims || (i.brief && i.brief.prelimsRelevant)))) && (!q || norm(i.title + ' ' + i.summary + ' ' + i.topic).includes(q)));
+        let l = issues.filter(i => (ui.gs === 'ALL' || i.gs === ui.gs) && (ui.subject === 'ALL' || i.subject === ui.subject) && (ui.topic === 'ALL' || i.topic === ui.topic) && (ui.month === 'ALL' || i.month === ui.month || (i.updates || []).some(u => u.month === ui.month)) && (ui.kind === 'ALL' || (ui.kind === 'M' ? !(i.prelims || (i.brief && i.brief.prelimsRelevant)) : (i.prelims || (i.brief && i.brief.prelimsRelevant)))) && (!q || norm(i.title + ' ' + i.summary + ' ' + i.topic).includes(q)));
         const sk = i => ((ui.month !== 'ALL' && i.month !== ui.month) ? ((i.updates || []).find(u => u.month === ui.month) || {}).date || ui.month + '-99' : i.date || i.month + '-99');
         l.sort((a, b) => String(sk(a)).localeCompare(String(sk(b))) * (ui.newest ? -1 : 1));
         return l;
@@ -6951,7 +6955,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
         if (ui.subject !== 'ALL' && !subs.some(s => s.name === ui.subject)) { ui.subject = 'ALL'; ui.topic = 'ALL'; }
         const subj = subs.find(s => s.name === ui.subject), topics = subj ? subj.topics.concat(issues.some(i => i.gs === ui.gs && i.subject === ui.subject && i.topic === OTHER) ? [OTHER] : []) : [];
         if (ui.topic !== 'ALL' && !topics.includes(ui.topic)) ui.topic = 'ALL';
-        const months = monthList(), base = issues.filter(i => i.gs === ui.gs && (ui.subject === 'ALL' || i.subject === ui.subject) && (ui.topic === 'ALL' || i.topic === ui.topic));
+        const months = monthList(), base = issues.filter(i => (ui.gs === 'ALL' || i.gs === ui.gs) && (ui.subject === 'ALL' || i.subject === ui.subject) && (ui.topic === 'ALL' || i.topic === ui.topic));
         const list = filtered(), bySel = issues.find(i => i.id === ui.sel);
         const scanned = m => ui.subject !== 'ALL' && meta[scanKey(ui.gs, ui.subject, m)];
         const mt = (k, t, ic) => `<button type="button" data-ca="mode" data-m="${k}" class="px-3 py-1.5 rounded-lg border font-semibold ${ui.mode === k ? 'bg-sky-600 text-white border-sky-400' : 'border-gray-600 text-gray-300'}"><i class="fa-solid ${ic}"></i> ${t}</button>`;
@@ -6960,7 +6964,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
                 <div class="text-[11px] text-gray-500">Sources: asked to use PIB, Government websites, The Hindu and The Indian Express; links from other sites are not shown. Issue-based, built for Mains; Prelims-likely items are flagged.</div></div>
                 <div class="flex gap-3 text-xs"><button type="button" data-ca="export" class="text-sky-300 hover:underline"><i class="fa-solid fa-download"></i> Export</button><button type="button" data-ca="import" class="text-sky-300 hover:underline"><i class="fa-solid fa-file-import"></i> Import</button><input type="file" id="ca-import-file" accept="application/json,.json" class="hidden"></div></div>
             <div class="flex flex-wrap items-center gap-2 text-xs text-gray-300">
-                <select id="ca-gs" class="${sel}">${GS_LIST.map(g => `<option value="${g}" ${ui.gs === g ? 'selected' : ''}>${esc(GS_NAME[g])}</option>`).join('')}</select>
+                <select id="ca-gs" class="${sel}">${FILTER_GS.map(g => `<option value="${g}" ${ui.gs === g ? 'selected' : ''}>${esc(GS_NAME[g])}</option>`).join('')}</select>
                 <select id="ca-sub" class="${sel}"><option value="ALL">All subjects</option>${subs.map(s => `<option value="${esc(s.name)}" ${ui.subject === s.name ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
                 <select id="ca-topic" class="${sel}" ${ui.subject === 'ALL' ? 'disabled' : ''}><option value="ALL">All topics</option>${topics.map(t => `<option value="${esc(t)}" ${ui.topic === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
                 <select id="ca-kind" class="${sel}"><option value="ALL">Mains + Prelims</option><option value="M" ${ui.kind === 'M' ? 'selected' : ''}>Mains only</option><option value="P" ${ui.kind === 'P' ? 'selected' : ''}>Prelims-likely only</option></select>
@@ -7124,7 +7128,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
         catch (e) { pop({ title: 'Could not add', type: 'error', html: `<div>${esc(e.message)}</div>` }); }
         render();
     }
-    function catalog() { const tx = taxonomy(); return GS_LIST.map(g => (tx[g] || []).map(s => `${g} > ${s.name}: ${s.topics.join(' | ')}`).join('\n')).join('\n'); }
+    function catalog() { const tx = taxonomy(); return SRC_GS.map(g => (tx[g] || []).map(s => `${g} > ${s.name}: ${s.topics.join(' | ')}`).join('\n')).join('\n') + '\n(ESSAY = Essay paper themes: use gs "ESSAY", subject "Essay themes" and the exact theme as topic, for philosophical / general / quote-type or broad-theme material that fits an Essay theme better than a GS topic. A note may belong to a GS topic or an Essay theme, whichever suits it best.)'; }
     const COACHING = /\b(?:vision\s*ias|drishti|insights\s*ias|shankar\s*ias|forum\s*ias|vajiram(?:\s*(?:and|&)\s*ravi)?|byju'?s|unacademy|studyiq|clear\s*ias|next\s*ias|pw\s*only\s*ias|physics\s*wallah|sriram|sri\s*ram|chahal|plutus|iasbaba|ias\s*baba|lukmaan|rau'?s\s*ias|cava|satvik\s*bhan|offline\s*batch)\b/ig;
     const promoLine = t => /(join\s+(us|our)|subscribe|telegram|whatsapp|call\s*us|download\s+the\s+app|scan\s+the\s+qr|www\.|https?:\/\/|\.com\b|helpline|enrol|admission|batch\s+starts|copyright|all\s+rights\s+reserved)/i.test(t);
     const cleanLine = (t, strip) => { let x = String(t || '').trim(); if (!x || promoLine(x)) return ''; if (strip) x = x.replace(COACHING, '').replace(/\s{2,}/g, ' ').replace(/^[\s,;:\-]+/, '').trim(); return x; };
@@ -7185,8 +7189,9 @@ Return ONLY a JSON array of strings: ["Article title 1", "Article title 2"]`;
                     arr.forEach((x, k) => {
                         const strip = src.type === 'Daily CA' || src.type === 'Magazine' || src.type === 'CAVA' || src.type === 'Satvik Bhan', title = cleanLine(x && x.title, strip); if (title.length < 4) return;
                         const facts = arrStr(x.facts, 8).map(f => cleanLine(f, strip)).filter(Boolean); if (!facts.length) return;
-                        let gs = GS_LIST.find(g => g === String(x.gs || '').toUpperCase().replace(/\s/g, '')) || '', sub = '', topic = OTHER;
-                        const order = gs ? [gs].concat(GS_LIST.filter(g => g !== gs)) : GS_LIST;
+                        let gs = SRC_GS.find(g => g === String(x.gs || '').toUpperCase().replace(/\s/g, '')) || '', sub = '', topic = OTHER;
+                        if (gs === 'ESSAY') { sub = 'Essay themes'; topic = matchTopic(ESSAY_T, x.topic || x.subject) || OTHER; }
+                        const order = sub ? [] : (gs ? [gs].concat(SRC_GS.filter(g => g !== gs)) : SRC_GS);
                         for (const g of order) { const s2 = (tx[g] || []).find(s => norm(s.name) === norm(x.subject)) || (tx[g] || []).find(s => norm(s.name).includes(norm(x.subject)) && norm(x.subject).length > 3); if (s2) { gs = g; sub = s2.name; topic = matchTopic(s2.topics, x.topic) || OTHER; break; } }
                         if (!sub) { gs = gs || 'GS2'; sub = String(x.subject || 'Other').trim() || 'Other'; }
                         recs.push({ id: 'nt_' + hash(src.id + '|' + i + '|' + norm(title)), srcId: src.id, srcName: src.name, pages: ch.a === ch.b ? 'p. ' + ch.a : 'pp. ' + ch.a + '-' + ch.b, gs, subject: sub, topic, title, facts, staticLink: String(x.staticLink || '').trim(), valueAddition: arrStr(x.valueAddition, 4).map(f => cleanLine(f, strip)).filter(Boolean), prelimsFacts: arrStr(x.prelimsFacts, 5).map(f => cleanLine(f, strip)).filter(Boolean), likelyQuestion: cleanLine(x.likelyQuestion, strip), ts: Date.now() });
@@ -7206,6 +7211,7 @@ Return ONLY a JSON array of strings: ["Article title 1", "Article title 2"]`;
     function pyqContext(gs, sub, topic) {
         let dims = []; try { const D = (JSON.parse(localStorage.getItem('mains_dims_v1')) || {})[gs + '|' + sub + '|' + topic]; if (D && D.items) dims = D.items.map(i => i.dimension + (i.ids.length > 1 ? ' (asked ' + i.ids.length + ' times)' : '')); } catch (e) {}
         const M = window.mainsApi ? window.mainsApi.all() : [];
+        if (gs === 'ESSAY') { const E = M.filter(q => q.paper === 'ESSAY' && q.tag && norm(q.tag.subject) === norm(topic)).sort((a, b) => b.year - a.year); return { dims: Array.from(new Set(E.map(q => q.tag.dimension).filter(Boolean))).slice(0, 12), stems: E.slice(0, 10).map(q => `${q.year}: ${String(q.question).replace(/\s+/g, ' ').slice(0, 220)}`) }; }
         const stems = M.filter(q => q.paper === gs && q.tag && q.tag.subject === sub && norm(q.tag.topic) === norm(topic)).sort((a, b) => b.year - a.year).slice(0, 10).map(q => `${q.year}: ${String(q.question).replace(/\s+/g, ' ').slice(0, 220)}`);
         return { dims, stems };
     }
@@ -7236,7 +7242,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
     const bl = (l, cls) => l && l.length ? `<ul class="list-disc pl-5 space-y-0.5 text-sm ${cls || 'text-gray-200'}">${l.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
     function sourcesView() {
         const ft = sst.fType, tys = allTypes(), inType = id => ft === 'ALL' || typeOfSrc(id) === ft;
-        const fl = notes.filter(n => n.gs === ui.gs && inType(n.srcId) && (ui.subject === 'ALL' || n.subject === ui.subject) && (ui.topic === 'ALL' || n.topic === ui.topic) && (!ui.q || norm(n.title + ' ' + n.facts.join(' ')).includes(norm(ui.q))));
+        const fl = notes.filter(n => (ui.gs === 'ALL' || n.gs === ui.gs) && inType(n.srcId) && (ui.subject === 'ALL' || n.subject === ui.subject) && (ui.topic === 'ALL' || n.topic === ui.topic) && (!ui.q || norm(n.title + ' ' + n.facts.join(' ')).includes(norm(ui.q))));
         const chipBtn = (v, label, n) => `<button type="button" data-ca="ftype" data-v="${esc(v)}" class="px-2.5 py-1 rounded-lg border ${ft === v ? 'bg-emerald-600 text-white border-emerald-400' : 'border-gray-600 text-gray-300'}">${esc(label)} (${n})</button>`;
         let h = `<div class="flex flex-wrap items-center gap-1.5 text-[11px]"><span class="text-gray-400 mr-1">Show material:</span>${chipBtn('ALL', 'All', srcs.length)}${tys.map(t => chipBtn(t, t, srcs.filter(x => x.type === t).length)).join('')}${srcs.some(x => !x.type) ? chipBtn('Untyped', 'Untyped', srcs.filter(x => !x.type).length) : ''}</div><div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-3 text-xs text-gray-300">
             <div class="text-sm font-bold text-emerald-300"><i class="fa-solid fa-book-open-reader"></i> My Sources - your own magazines, PIB, newspapers</div>
@@ -7248,23 +7254,23 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         h += '</div>';
         h += `<div class="flex flex-wrap items-center gap-3 text-xs text-gray-400"><span><b class="text-gray-200">${fl.length}</b> ${ft === 'ALL' ? '' : esc(ft) + ' '}notes in ${esc(ui.gs)}${ui.subject !== 'ALL' ? ' &gt; ' + esc(ui.subject) : ''}${ui.topic !== 'ALL' ? ' &gt; ' + esc(ui.topic) : ''} (use the filters above)</span><button type="button" data-ca="dlnotes" class="text-sky-300 hover:underline"><i class="fa-solid fa-download"></i> Download these notes (.md)</button></div>`;
         if (!fl.length) return h + '<div class="bg-card p-6 rounded-xl border border-gray-700/60 text-xs text-gray-400 text-center">No notes here yet. Add a source and press <b>Make notes</b>, or change the filters.</div>';
-        const groups = {}; fl.forEach(n => { const k = n.subject + '||' + n.topic; (groups[k] = groups[k] || []).push(n); });
+        const groups = {}; fl.forEach(n => { const k = n.gs + '||' + n.subject + '||' + n.topic; (groups[k] = groups[k] || []).push(n); });
         Object.keys(groups).sort().forEach(k => {
-            const [sub, tp] = k.split('||'), list = groups[k], nb = meta[nbKey(ui.gs, sub, tp, ft)], busy = sst.orgBusy === nbKey(ui.gs, sub, tp, ft);
-            h += `<div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-3"><div class="flex flex-wrap items-center gap-3"><div class="text-sm font-bold text-sky-300">${esc(sub)} <span class="text-gray-500">&gt;</span> ${esc(tp)}</div><span class="text-[11px] text-gray-500">${list.length} note${list.length > 1 ? 's' : ''}</span><button type="button" data-ca="organise" data-g="${esc(ui.gs)}" data-s="${esc(sub)}" data-t="${esc(tp)}" class="ml-auto px-3 py-1.5 bg-violet-700 hover:bg-violet-600 text-white rounded-lg text-xs font-bold" ${sst.orgBusy ? 'disabled style="opacity:.5"' : ''}><i class="fa-solid fa-layer-group"></i> ${nb ? 'Rearrange' : 'Arrange'} into structured notes (AI)</button>${busy ? '<span class="text-violet-300 text-xs">Working...</span>' : ''}</div>`;
+            const [gg, sub, tp] = k.split('||'), list = groups[k], nb = meta[nbKey(gg, sub, tp, ft)], busy = sst.orgBusy === nbKey(gg, sub, tp, ft);
+            h += `<div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-3"><div class="flex flex-wrap items-center gap-3"><div class="text-sm font-bold text-sky-300">${ui.gs === 'ALL' ? '<span class="text-[11px] px-1.5 py-0.5 rounded border border-gray-600 text-gray-300 mr-1">' + esc(gg) + '</span>' : ''}${gg === 'ESSAY' ? esc(tp) : esc(sub) + ' <span class="text-gray-500">&gt;</span> ' + esc(tp)}</div><span class="text-[11px] text-gray-500">${list.length} note${list.length > 1 ? 's' : ''}</span><button type="button" data-ca="organise" data-g="${esc(gg)}" data-s="${esc(sub)}" data-t="${esc(tp)}" class="ml-auto px-3 py-1.5 bg-violet-700 hover:bg-violet-600 text-white rounded-lg text-xs font-bold" ${sst.orgBusy ? 'disabled style="opacity:.5"' : ''}><i class="fa-solid fa-layer-group"></i> ${nb ? 'Rearrange' : 'Arrange'} into structured notes (AI)</button>${busy ? '<span class="text-violet-300 text-xs">Working...</span>' : ''}</div>`;
             if (nb) h += `<div class="rounded-lg border border-violet-500/40 bg-violet-900/10 p-3 space-y-2"><div class="text-xs font-bold uppercase tracking-wide text-violet-300 font-sans">Structured notes (from your sources)${nb.n !== list.length ? ' <span class="text-amber-300 normal-case">- notes changed since, rearrange</span>' : ''}</div>${nb.items.map(it => `<div class="space-y-1"><div class="flex flex-wrap items-center gap-2"><b class="text-gray-100 text-sm">${esc(it.dimension)}</b>${it.kind === 'new' || it.isNew ? '<span class="px-1.5 py-0.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-[10px]">New angle - not asked yet</span>' : it.kind === 'pyq' ? '<span class="px-1.5 py-0.5 rounded border border-violet-500/40 bg-violet-500/10 text-violet-300 text-[10px]">Asked in PYQ</span>' : it.kind === 'prelims' ? '<span class="px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-300 text-[10px]">Prelims</span>' : ''}</div><ul class="list-disc pl-5 space-y-0.5 text-sm text-gray-200">${it.points.map(p => `<li>${esc(p.text)}${p.n.length ? ` <span class="text-[10px] text-gray-500">[${p.n.map(n => (nb.srcNotes[n - 1] || {}).s ? esc((nb.srcNotes[n - 1].s).slice(0, 24)) + ' ' + esc(nb.srcNotes[n - 1].p) : n).join('; ')}]</span>` : ''}</li>`).join('')}</ul>${it.staticLink ? `<div class="text-xs text-sky-300">Static link: ${esc(it.staticLink)}</div>` : ''}${it.answerUse ? `<div class="text-xs text-violet-200">Use: ${esc(it.answerUse)}</div>` : ''}</div>`).join('')}</div>`;
             h += list.map(n => `<div class="border border-gray-700/60 rounded-lg p-3 space-y-1.5"><div class="flex flex-wrap items-start gap-2"><b class="text-gray-100 text-sm flex-1">${esc(n.title)}</b><span class="text-[10px] px-1.5 py-0.5 rounded border border-emerald-600/50 text-emerald-300">${esc(typeOfSrc(n.srcId))}</span><span class="text-[10px] px-1.5 py-0.5 rounded border border-gray-600 text-gray-400">${esc(n.srcName.slice(0, 30))} ${esc(n.pages)}</span><button type="button" data-ca="delnote" data-id="${esc(n.id)}" class="text-[11px] text-red-300 hover:underline">Delete</button></div>${bl(n.facts)}${n.staticLink ? `<div class="text-xs text-sky-300">Static link: ${esc(n.staticLink)}</div>` : ''}${n.valueAddition.length ? `<div class="text-xs text-emerald-300">Value addition:</div>${bl(n.valueAddition, 'text-emerald-100')}` : ''}${n.prelimsFacts.length ? `<div class="text-xs text-amber-300">For Prelims:</div>${bl(n.prelimsFacts, 'text-amber-100')}` : ''}${n.likelyQuestion ? `<div class="text-xs text-violet-200">Likely question: ${esc(n.likelyQuestion)}</div>` : ''}</div>`).join('') + '</div>';
         });
         return h;
     }
     function downloadSourceNotes() {
-        const fl = notes.filter(n => n.gs === ui.gs && (sst.fType === 'ALL' || typeOfSrc(n.srcId) === sst.fType) && (ui.subject === 'ALL' || n.subject === ui.subject) && (ui.topic === 'ALL' || n.topic === ui.topic));
+        const fl = notes.filter(n => (ui.gs === 'ALL' || n.gs === ui.gs) && (sst.fType === 'ALL' || typeOfSrc(n.srcId) === sst.fType) && (ui.subject === 'ALL' || n.subject === ui.subject) && (ui.topic === 'ALL' || n.topic === ui.topic));
         if (!fl.length) return;
         let t = `# My notes - ${GS_NAME[ui.gs]}${sst.fType === 'ALL' ? '' : ' - ' + sst.fType}\n`; const groups = {};
-        fl.forEach(n => { const k = n.subject + '||' + n.topic; (groups[k] = groups[k] || []).push(n); });
+        fl.forEach(n => { const k = n.gs + '||' + n.subject + '||' + n.topic; (groups[k] = groups[k] || []).push(n); });
         Object.keys(groups).sort().forEach(k => {
-            const [sub, tp] = k.split('||'); t += `\n# ${sub} > ${tp}\n`;
-            const nb = meta[nbKey(ui.gs, sub, tp, sst.fType)];
+            const [gg, sub, tp] = k.split('||'); t += `\n# ${gg} > ${sub} > ${tp}\n`;
+            const nb = meta[nbKey(gg, sub, tp, sst.fType)];
             if (nb) { t += '\n## Structured notes\n'; nb.items.forEach(it => { t += `\n### ${it.dimension}${it.kind === 'new' || it.isNew ? ' (NEW angle)' : it.kind === 'pyq' ? ' (asked in PYQ)' : ''}\n` + it.points.map(p => '- ' + p.text).join('\n') + '\n' + (it.staticLink ? `Static link: ${it.staticLink}\n` : '') + (it.answerUse ? `Use: ${it.answerUse}\n` : ''); }); t += '\n## Source notes\n'; }
             groups[k].forEach(n => { t += `\n### ${n.title} (${n.srcName}, ${n.pages})\n` + n.facts.map(f => '- ' + f).join('\n') + '\n' + (n.staticLink ? `Static link: ${n.staticLink}\n` : '') + (n.valueAddition.length ? 'Value addition: ' + n.valueAddition.join('; ') + '\n' : '') + (n.prelimsFacts.length ? 'Prelims: ' + n.prelimsFacts.join('; ') + '\n' : '') + (n.likelyQuestion ? `Likely question: ${n.likelyQuestion}\n` : ''); });
         });
