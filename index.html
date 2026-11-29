@@ -6993,6 +6993,8 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
             else if (t === 'ca-scanmonth') { ui.scanMonth = e.target.value; return; }
             else if (t === 'ca-import-file') { importFile(e.target.files[0]); return; }
             else if (t === 'ca-src-file') { onFiles(e.target.files); return; }
+            else if (t === 'ca-stype') { sst.type = e.target.value; try { localStorage.setItem('ca_src_type_sel', sst.type); } catch (x) {} return; }
+            else if (e.target.dataset && e.target.dataset.sid) { const sr = srcs.find(x => x.id === e.target.dataset.sid); if (sr) { sr.type = e.target.value === 'Untyped' ? '' : e.target.value; putMany('srcs', [sr]).catch(() => {}); } render(); return; }
             else return;
             saveUi(); render();
         };
@@ -7007,6 +7009,9 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
         else if (a === 'mode') { ui.mode = b.dataset.m; render(); }
         else if (a === 'addfiles') { const f = document.getElementById('ca-src-file'); if (f) f.click(); }
         else if (a === 'addpaste') addPasted();
+        else if (a === 'ftype') { sst.fType = b.dataset.v; render(); }
+        else if (a === 'addtype') pop({ title: 'New material type', type: 'info', html: '<div class="text-xs text-gray-400">For example: Monthly magazine name, a coaching module, a YouTube notes pack.</div><input id="ca-newtype" maxlength="30" placeholder="Type name" class="w-full bg-black/40 border border-gray-600 rounded-lg px-3 py-2 text-sm text-gray-100"><div class="flex gap-2"><button type="button" id="ca-yes" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold">Add</button><button type="button" id="ca-no" class="px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-bold">Cancel</button></div>',
+            onOpen: (box, close) => { box.querySelector('#ca-no').onclick = close; box.querySelector('#ca-yes').onclick = () => { const v = box.querySelector('#ca-newtype').value.trim().slice(0, 30); if (v && !allTypes().some(t => t.toLowerCase() === v.toLowerCase())) { try { localStorage.setItem('ca_src_types_v1', JSON.stringify(loadCustom().concat([v]))); } catch (x) {} } if (v) { sst.type = allTypes().find(t => t.toLowerCase() === v.toLowerCase()) || v; try { localStorage.setItem('ca_src_type_sel', sst.type); } catch (x) {} } close(); render(); }; } });
         else if (a === 'makenotes') makeNotes(id);
         else if (a === 'srcstop') { sst.stop = true; render(); }
         else if (a === 'organise') organise(b.dataset.g, b.dataset.s, b.dataset.t);
@@ -7057,8 +7062,12 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
     }
     // ---------- MY SOURCES: upload PDFs / text -> topic-wise notes built around PYQ themes (NotebookLM style) ----------
     const CHUNK_CHARS = 9000;
-    const nbKey = (gs, sub, tp) => 'nb:' + gs + '|' + sub + '|' + tp;
-    const sst = { busy: false, stop: false, msg: '', paste: '', pasteName: '', orgBusy: '' };
+    const SRC_TYPES = ['Magazine', 'CAVA', 'Satvik Bhan', 'Newspaper', 'Daily CA'];
+    const loadCustom = () => { try { const v = JSON.parse(localStorage.getItem('ca_src_types_v1')); return Array.isArray(v) ? v.filter(x => typeof x === 'string') : []; } catch (e) { return []; } };
+    const allTypes = () => Array.from(new Set(SRC_TYPES.concat(loadCustom(), srcs.map(x => x.type).filter(Boolean))));
+    const typeOfSrc = id => ((srcs.find(x => x.id === id) || {}).type) || 'Untyped';
+    const nbKey = (gs, sub, tp, ft) => 'nb:' + gs + '|' + sub + '|' + tp + (ft && ft !== 'ALL' ? '#' + ft : '');
+    const sst = { type: (() => { try { return localStorage.getItem('ca_src_type_sel') || 'Magazine'; } catch (e) { return 'Magazine'; } })(), fType: 'ALL', busy: false, stop: false, msg: '', paste: '', pasteName: '', orgBusy: '' };
     const mArr = prompt => { const f = window.mainsApi && window.mainsApi.callBatch; if (!f) return Promise.reject(new Error('The AI engine is not ready. Reload the page.')); return f([{ text: prompt }], 'Source notes', false); };
     async function readPdf(file) {
         if (!window.pdfjsLib) throw new Error('The PDF reader did not load. Check your internet and reload the page.');
@@ -7082,7 +7091,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
     async function addSource(name, kind, pages, scanned) {
         const chunks = makeChunks(pages);
         if (!chunks.length) throw new Error('No readable text was found. If this is a scanned PDF (pictures of pages), it cannot be read here - paste the text instead.');
-        const rec = { id: 'src_' + hash(name + '|' + Date.now()), name, kind, pages: pages.length, scanned: scanned || 0, chunks, done: [], notes: 0, ts: Date.now() };
+        const rec = { id: 'src_' + hash(name + '|' + Date.now()), type: sst.type, name, kind, pages: pages.length, scanned: scanned || 0, chunks, done: [], notes: 0, ts: Date.now() };
         await putMany('srcs', [rec]); srcs.push(rec); return rec;
     }
     async function onFiles(files) {
@@ -7171,8 +7180,8 @@ Return ONLY a JSON array: [{"gs":"","subject":"","topic":"","title":"","facts":[
         return { dims, stems };
     }
     async function organise(gs, sub, topic) {
-        const list = notes.filter(n => n.gs === gs && n.subject === sub && n.topic === topic); if (!list.length || sst.orgBusy) return;
-        const k = nbKey(gs, sub, topic); sst.orgBusy = k; render();
+        const list = notes.filter(n => n.gs === gs && n.subject === sub && n.topic === topic && (sst.fType === 'ALL' || typeOfSrc(n.srcId) === sst.fType)); if (!list.length || sst.orgBusy) return;
+        const k = nbKey(gs, sub, topic, sst.fType); sst.orgBusy = k; render();
         const ctx = pyqContext(gs, sub, topic), body = list.slice(0, 40);
         const prompt = `You are a UPSC Mains mentor. ${gs} > ${sub} > ${topic}.
 Below are NOTES the aspirant made from their own sources (numbered). Arrange them into answer-ready notes by the DIMENSIONS UPSC asks about this topic.
@@ -7184,7 +7193,7 @@ Rules:
 - Add up to 3 entries marked "isNew": true for NEW angles the notes support that the past dimensions do not cover, and say how UPSC could frame it by linking it to the static part, in the style of the past questions.
 - "staticLink": the static concept to connect to. "answerUse": one line on how to use these points in an answer.
 NOTES:
-${body.map((n, i) => `[${i + 1}] ${n.title} (${n.srcName} ${n.pages}): ${n.facts.join(' ')} ${n.valueAddition.length ? 'Value addition: ' + n.valueAddition.join('; ') : ''}`).join('\n')}
+${body.map((n, i) => `[${i + 1}] ${n.title} (${typeOfSrc(n.srcId)}: ${n.srcName} ${n.pages}): ${n.facts.join(' ')} ${n.valueAddition.length ? 'Value addition: ' + n.valueAddition.join('; ') : ''}`).join('\n')}
 Return ONLY a JSON array: [{"dimension":"","isNew":false,"points":[{"text":"","n":[1]}],"staticLink":"","answerUse":""}]`;
         try {
             const arr = await mArr(prompt);
@@ -7196,37 +7205,40 @@ Return ONLY a JSON array: [{"dimension":"","isNew":false,"points":[{"text":"","n
     }
     const bl = (l, cls) => l && l.length ? `<ul class="list-disc pl-5 space-y-0.5 text-sm ${cls || 'text-gray-200'}">${l.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
     function sourcesView() {
-        const fl = notes.filter(n => n.gs === ui.gs && (ui.subject === 'ALL' || n.subject === ui.subject) && (ui.topic === 'ALL' || n.topic === ui.topic) && (!ui.q || norm(n.title + ' ' + n.facts.join(' ')).includes(norm(ui.q))));
-        let h = `<div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-3 text-xs text-gray-300">
+        const ft = sst.fType, tys = allTypes(), inType = id => ft === 'ALL' || typeOfSrc(id) === ft;
+        const fl = notes.filter(n => n.gs === ui.gs && inType(n.srcId) && (ui.subject === 'ALL' || n.subject === ui.subject) && (ui.topic === 'ALL' || n.topic === ui.topic) && (!ui.q || norm(n.title + ' ' + n.facts.join(' ')).includes(norm(ui.q))));
+        const chipBtn = (v, label, n) => `<button type="button" data-ca="ftype" data-v="${esc(v)}" class="px-2.5 py-1 rounded-lg border ${ft === v ? 'bg-emerald-600 text-white border-emerald-400' : 'border-gray-600 text-gray-300'}">${esc(label)} (${n})</button>`;
+        let h = `<div class="flex flex-wrap items-center gap-1.5 text-[11px]"><span class="text-gray-400 mr-1">Show material:</span>${chipBtn('ALL', 'All', srcs.length)}${tys.map(t => chipBtn(t, t, srcs.filter(x => x.type === t).length)).join('')}${srcs.some(x => !x.type) ? chipBtn('Untyped', 'Untyped', srcs.filter(x => !x.type).length) : ''}</div><div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-3 text-xs text-gray-300">
             <div class="text-sm font-bold text-emerald-300"><i class="fa-solid fa-book-open-reader"></i> My Sources - your own magazines, PIB, newspapers</div>
             <div class="text-gray-400">Add PDFs (or paste text). The AI reads only what is inside them and makes topic-wise notes: facts, the static link, value addition, Prelims facts and a likely question. Then it can arrange the notes by the dimensions UPSC has asked in past Mains papers and suggest new angles. Nothing outside your sources is added.</div>
+            <div class="flex flex-wrap items-center gap-2"><span class="text-gray-400">Material type for what you add:</span><select id="ca-stype" class="${sel}">${tys.map(t => `<option value="${esc(t)}" ${sst.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select><button type="button" data-ca="addtype" class="text-sky-300 hover:underline"><i class="fa-solid fa-plus"></i> New type</button></div>
             <div class="flex flex-wrap items-center gap-3"><button type="button" data-ca="addfiles" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold" ${sst.busy ? 'disabled style="opacity:.5"' : ''}><i class="fa-solid fa-file-arrow-up"></i> Add PDF / text files</button><input type="file" id="ca-src-file" accept=".pdf,.txt,.md,application/pdf,text/plain" multiple class="hidden"><span class="text-violet-300">${esc(sst.msg)}</span>${sst.busy && srcs.length ? '<button type="button" data-ca="srcstop" class="px-3 py-1.5 bg-red-600 text-white rounded-lg font-bold">Stop</button>' : ''}</div>
             <details><summary class="cursor-pointer text-sky-300">Or paste text</summary><div class="space-y-2 mt-2"><input id="ca-paste-name" value="${esc(sst.pasteName)}" placeholder="Name (e.g. The Hindu editorial 12 Nov)" class="${sel} w-72"><textarea id="ca-paste" rows="5" placeholder="Paste article / magazine text here..." class="w-full bg-black/40 border border-gray-600 rounded-lg p-2 text-xs text-gray-200">${esc(sst.paste)}</textarea><button type="button" data-ca="addpaste" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg font-bold">Add pasted text as a source</button></div></details>`;
-        if (srcs.length) h += `<div class="space-y-1.5 pt-1">${srcs.slice().sort((a, b) => b.ts - a.ts).map(s => { const left = s.chunks.length - s.done.length; return `<div class="flex flex-wrap items-center gap-2 bg-black/20 rounded-lg px-3 py-2"><i class="fa-regular ${s.kind === 'pdf' ? 'fa-file-pdf' : 'fa-file-lines'} text-gray-400"></i><span class="text-gray-100 font-semibold">${esc(s.name)}</span><span class="text-gray-500">${s.pages} pages${s.scanned ? ' (' + s.scanned + ' scanned, skipped)' : ''} &middot; ${s.notes || 0} notes &middot; ${left ? left + ' of ' + s.chunks.length + ' parts left' : 'all parts read'}</span><span class="ml-auto flex gap-3"><button type="button" data-ca="makenotes" data-id="${esc(s.id)}" class="text-emerald-300 hover:underline" ${sst.busy ? 'disabled style="opacity:.5"' : ''}>${left === s.chunks.length ? 'Make notes' : left ? 'Continue' : 'Make again'}</button><button type="button" data-ca="delsrc" data-id="${esc(s.id)}" class="text-red-300 hover:underline">Delete</button></span></div>`; }).join('')}</div>`;
+        if (srcs.length) h += `<div class="space-y-1.5 pt-1">${srcs.filter(x => inType(x.id)).sort((a, b) => b.ts - a.ts).map(s => { const left = s.chunks.length - s.done.length; return `<div class="flex flex-wrap items-center gap-2 bg-black/20 rounded-lg px-3 py-2"><i class="fa-regular ${s.kind === 'pdf' ? 'fa-file-pdf' : 'fa-file-lines'} text-gray-400"></i><span class="text-gray-100 font-semibold">${esc(s.name)}</span><select data-sid="${esc(s.id)}" class="${sel}" title="Material type">${(s.type ? tys : ['Untyped'].concat(tys)).map(t => `<option value="${esc(t)}" ${(s.type || 'Untyped') === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select><span class="text-gray-500">${s.pages} pages${s.scanned ? ' (' + s.scanned + ' scanned, skipped)' : ''} &middot; ${s.notes || 0} notes &middot; ${left ? left + ' of ' + s.chunks.length + ' parts left' : 'all parts read'}</span><span class="ml-auto flex gap-3"><button type="button" data-ca="makenotes" data-id="${esc(s.id)}" class="text-emerald-300 hover:underline" ${sst.busy ? 'disabled style="opacity:.5"' : ''}>${left === s.chunks.length ? 'Make notes' : left ? 'Continue' : 'Make again'}</button><button type="button" data-ca="delsrc" data-id="${esc(s.id)}" class="text-red-300 hover:underline">Delete</button></span></div>`; }).join('')}</div>`;
         h += '</div>';
-        h += `<div class="flex flex-wrap items-center gap-3 text-xs text-gray-400"><span><b class="text-gray-200">${fl.length}</b> notes in ${esc(ui.gs)}${ui.subject !== 'ALL' ? ' &gt; ' + esc(ui.subject) : ''}${ui.topic !== 'ALL' ? ' &gt; ' + esc(ui.topic) : ''} (use the filters above)</span><button type="button" data-ca="dlnotes" class="text-sky-300 hover:underline"><i class="fa-solid fa-download"></i> Download these notes (.md)</button></div>`;
+        h += `<div class="flex flex-wrap items-center gap-3 text-xs text-gray-400"><span><b class="text-gray-200">${fl.length}</b> ${ft === 'ALL' ? '' : esc(ft) + ' '}notes in ${esc(ui.gs)}${ui.subject !== 'ALL' ? ' &gt; ' + esc(ui.subject) : ''}${ui.topic !== 'ALL' ? ' &gt; ' + esc(ui.topic) : ''} (use the filters above)</span><button type="button" data-ca="dlnotes" class="text-sky-300 hover:underline"><i class="fa-solid fa-download"></i> Download these notes (.md)</button></div>`;
         if (!fl.length) return h + '<div class="bg-card p-6 rounded-xl border border-gray-700/60 text-xs text-gray-400 text-center">No notes here yet. Add a source and press <b>Make notes</b>, or change the filters.</div>';
         const groups = {}; fl.forEach(n => { const k = n.subject + '||' + n.topic; (groups[k] = groups[k] || []).push(n); });
         Object.keys(groups).sort().forEach(k => {
-            const [sub, tp] = k.split('||'), list = groups[k], nb = meta[nbKey(ui.gs, sub, tp)], busy = sst.orgBusy === nbKey(ui.gs, sub, tp);
+            const [sub, tp] = k.split('||'), list = groups[k], nb = meta[nbKey(ui.gs, sub, tp, ft)], busy = sst.orgBusy === nbKey(ui.gs, sub, tp, ft);
             h += `<div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-3"><div class="flex flex-wrap items-center gap-3"><div class="text-sm font-bold text-sky-300">${esc(sub)} <span class="text-gray-500">&gt;</span> ${esc(tp)}</div><span class="text-[11px] text-gray-500">${list.length} note${list.length > 1 ? 's' : ''}</span><button type="button" data-ca="organise" data-g="${esc(ui.gs)}" data-s="${esc(sub)}" data-t="${esc(tp)}" class="ml-auto px-3 py-1.5 bg-violet-700 hover:bg-violet-600 text-white rounded-lg text-xs font-bold" ${sst.orgBusy ? 'disabled style="opacity:.5"' : ''}><i class="fa-solid fa-layer-group"></i> ${nb ? 'Rearrange' : 'Arrange'} by PYQ dimensions (AI)</button>${busy ? '<span class="text-violet-300 text-xs">Working...</span>' : ''}</div>`;
             if (nb) h += `<div class="rounded-lg border border-violet-500/40 bg-violet-900/10 p-3 space-y-2"><div class="text-xs font-bold uppercase tracking-wide text-violet-300 font-sans">Dimension-wise notes (from your sources)${nb.n !== list.length ? ' <span class="text-amber-300 normal-case">- notes changed since, rearrange</span>' : ''}</div>${nb.items.map(it => `<div class="space-y-1"><div class="flex flex-wrap items-center gap-2"><b class="text-gray-100 text-sm">${esc(it.dimension)}</b>${it.isNew ? '<span class="px-1.5 py-0.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-[10px]">New angle - not asked yet</span>' : ''}</div><ul class="list-disc pl-5 space-y-0.5 text-sm text-gray-200">${it.points.map(p => `<li>${esc(p.text)}${p.n.length ? ` <span class="text-[10px] text-gray-500">[${p.n.map(n => (nb.srcNotes[n - 1] || {}).s ? esc((nb.srcNotes[n - 1].s).slice(0, 24)) + ' ' + esc(nb.srcNotes[n - 1].p) : n).join('; ')}]</span>` : ''}</li>`).join('')}</ul>${it.staticLink ? `<div class="text-xs text-sky-300">Static link: ${esc(it.staticLink)}</div>` : ''}${it.answerUse ? `<div class="text-xs text-violet-200">Use: ${esc(it.answerUse)}</div>` : ''}</div>`).join('')}</div>`;
-            h += list.map(n => `<div class="border border-gray-700/60 rounded-lg p-3 space-y-1.5"><div class="flex flex-wrap items-start gap-2"><b class="text-gray-100 text-sm flex-1">${esc(n.title)}</b><span class="text-[10px] px-1.5 py-0.5 rounded border border-gray-600 text-gray-400">${esc(n.srcName.slice(0, 30))} ${esc(n.pages)}</span><button type="button" data-ca="delnote" data-id="${esc(n.id)}" class="text-[11px] text-red-300 hover:underline">Delete</button></div>${bl(n.facts)}${n.staticLink ? `<div class="text-xs text-sky-300">Static link: ${esc(n.staticLink)}</div>` : ''}${n.valueAddition.length ? `<div class="text-xs text-emerald-300">Value addition:</div>${bl(n.valueAddition, 'text-emerald-100')}` : ''}${n.prelimsFacts.length ? `<div class="text-xs text-amber-300">For Prelims:</div>${bl(n.prelimsFacts, 'text-amber-100')}` : ''}${n.likelyQuestion ? `<div class="text-xs text-violet-200">Likely question: ${esc(n.likelyQuestion)}</div>` : ''}</div>`).join('') + '</div>';
+            h += list.map(n => `<div class="border border-gray-700/60 rounded-lg p-3 space-y-1.5"><div class="flex flex-wrap items-start gap-2"><b class="text-gray-100 text-sm flex-1">${esc(n.title)}</b><span class="text-[10px] px-1.5 py-0.5 rounded border border-emerald-600/50 text-emerald-300">${esc(typeOfSrc(n.srcId))}</span><span class="text-[10px] px-1.5 py-0.5 rounded border border-gray-600 text-gray-400">${esc(n.srcName.slice(0, 30))} ${esc(n.pages)}</span><button type="button" data-ca="delnote" data-id="${esc(n.id)}" class="text-[11px] text-red-300 hover:underline">Delete</button></div>${bl(n.facts)}${n.staticLink ? `<div class="text-xs text-sky-300">Static link: ${esc(n.staticLink)}</div>` : ''}${n.valueAddition.length ? `<div class="text-xs text-emerald-300">Value addition:</div>${bl(n.valueAddition, 'text-emerald-100')}` : ''}${n.prelimsFacts.length ? `<div class="text-xs text-amber-300">For Prelims:</div>${bl(n.prelimsFacts, 'text-amber-100')}` : ''}${n.likelyQuestion ? `<div class="text-xs text-violet-200">Likely question: ${esc(n.likelyQuestion)}</div>` : ''}</div>`).join('') + '</div>';
         });
         return h;
     }
     function downloadSourceNotes() {
-        const fl = notes.filter(n => n.gs === ui.gs && (ui.subject === 'ALL' || n.subject === ui.subject) && (ui.topic === 'ALL' || n.topic === ui.topic));
+        const fl = notes.filter(n => n.gs === ui.gs && (sst.fType === 'ALL' || typeOfSrc(n.srcId) === sst.fType) && (ui.subject === 'ALL' || n.subject === ui.subject) && (ui.topic === 'ALL' || n.topic === ui.topic));
         if (!fl.length) return;
-        let t = `# My notes - ${GS_NAME[ui.gs]}\n`; const groups = {};
+        let t = `# My notes - ${GS_NAME[ui.gs]}${sst.fType === 'ALL' ? '' : ' - ' + sst.fType}\n`; const groups = {};
         fl.forEach(n => { const k = n.subject + '||' + n.topic; (groups[k] = groups[k] || []).push(n); });
         Object.keys(groups).sort().forEach(k => {
             const [sub, tp] = k.split('||'); t += `\n# ${sub} > ${tp}\n`;
-            const nb = meta[nbKey(ui.gs, sub, tp)];
+            const nb = meta[nbKey(ui.gs, sub, tp, sst.fType)];
             if (nb) { t += '\n## By PYQ dimension\n'; nb.items.forEach(it => { t += `\n### ${it.dimension}${it.isNew ? ' (NEW angle)' : ''}\n` + it.points.map(p => '- ' + p.text).join('\n') + '\n' + (it.staticLink ? `Static link: ${it.staticLink}\n` : '') + (it.answerUse ? `Use: ${it.answerUse}\n` : ''); }); t += '\n## Source notes\n'; }
             groups[k].forEach(n => { t += `\n### ${n.title} (${n.srcName}, ${n.pages})\n` + n.facts.map(f => '- ' + f).join('\n') + '\n' + (n.staticLink ? `Static link: ${n.staticLink}\n` : '') + (n.valueAddition.length ? 'Value addition: ' + n.valueAddition.join('; ') + '\n' : '') + (n.prelimsFacts.length ? 'Prelims: ' + n.prelimsFacts.join('; ') + '\n' : '') + (n.likelyQuestion ? `Likely question: ${n.likelyQuestion}\n` : ''); });
         });
-        const blob = new Blob([t], { type: 'text/markdown' }), l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = `My_Source_Notes_${ui.gs}_${new Date().toISOString().slice(0, 10)}.md`; document.body.appendChild(l); l.click(); l.remove();
+        const blob = new Blob([t], { type: 'text/markdown' }), l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = `My_Source_Notes_${ui.gs}${sst.fType === 'ALL' ? '' : '_' + sst.fType.replace(/\W+/g, '')}_${new Date().toISOString().slice(0, 10)}.md`; document.body.appendChild(l); l.click(); l.remove();
     }
     window.caRender = render;
     load();
