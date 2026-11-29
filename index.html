@@ -7036,7 +7036,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
         if (!loaded) { el.innerHTML = '<div class="text-xs text-gray-400 p-4">Loading Current Affairs...</div>'; return; }
         const tax = taxonomy(), subs = tax[ui.gs] || [];
         if (ui.subject !== 'ALL' && !subs.some(s => s.name === ui.subject)) { ui.subject = 'ALL'; ui.topic = 'ALL'; }
-        const subj = subs.find(s => s.name === ui.subject), topics = subj ? subj.topics.concat(issues.some(i => i.gs === ui.gs && i.subject === ui.subject && i.topic === OTHER) ? [OTHER] : []) : [];
+        const subj = subs.find(s => s.name === ui.subject), topics = subj ? subj.topics.concat([OTHER]) : [];   // 'Others' is always offered: issues / notes that fit no syllabus topic are filed there
         if (ui.topic !== 'ALL' && !topics.includes(ui.topic)) ui.topic = 'ALL';
         const months = monthList(), base = issues.filter(i => (ui.gs === 'ALL' || i.gs === ui.gs) && (ui.subject === 'ALL' || i.subject === ui.subject) && (ui.topic === 'ALL' || i.topic === ui.topic));
         const list = filtered(), bySel = issues.find(i => i.id === ui.sel);
@@ -7049,7 +7049,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
             <div class="flex flex-wrap items-center gap-2 text-xs text-gray-300">
                 <select id="ca-gs" class="${sel}">${FILTER_GS.map(g => `<option value="${g}" ${ui.gs === g ? 'selected' : ''}>${esc(GS_NAME[g])}</option>`).join('')}</select>
                 <select id="ca-sub" class="${sel}"><option value="ALL">All subjects</option>${subs.map(s => `<option value="${esc(s.name)}" ${ui.subject === s.name ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
-                <select id="ca-topic" class="${sel}" ${ui.subject === 'ALL' ? 'disabled' : ''}><option value="ALL">All topics</option>${topics.map(t => `<option value="${esc(t)}" ${ui.topic === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+                <select id="ca-topic" class="${sel}" ${ui.subject === 'ALL' ? 'disabled' : ''}><option value="ALL">All topics</option>${topics.map(t => `<option value="${esc(t)}" ${ui.topic === t ? 'selected' : ''}>${esc(t === OTHER ? 'Others (not matched to a topic)' : t)}</option>`).join('')}</select>
                 <select id="ca-kind" class="${sel}"><option value="ALL">Mains + Prelims</option><option value="M" ${ui.kind === 'M' ? 'selected' : ''}>Mains only</option><option value="P" ${ui.kind === 'P' ? 'selected' : ''}>Prelims-likely only</option></select>
                 <input id="ca-q" value="${esc(ui.q)}" placeholder="Search issues..." class="${sel} w-44">
                 <button type="button" data-ca="order" class="text-sky-300 hover:underline">${ui.newest ? 'Newest first' : 'Oldest first'}</button></div>
