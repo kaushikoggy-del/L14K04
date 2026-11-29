@@ -6945,6 +6945,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
             h += `<div class="text-xs text-gray-400 space-y-1"><div class="font-bold text-gray-300 font-sans">Sources</div>${(it.sources || []).length ? (it.sources || []).map(s => safeUrl(s.uri) ? `<div><a href="${esc(safeUrl(s.uri))}" target="_blank" rel="noopener noreferrer" class="text-sky-300 hover:underline">${esc(domainOf(s))}</a></div>` : `<div class="text-gray-500">${esc(domainOf(s))} (no safe link)</div>`).join('') : '<div>None from the allowed list.</div>'}${it.sourcesDropped ? `<div class="text-gray-500">${it.sourcesDropped} other link(s) were also found by the search and are not shown because they are not from the allowed list.</div>` : ''}</div>`;
             h += `<div class="flex flex-wrap gap-4 text-xs font-sans pt-1"><button type="button" data-ca="build" data-id="${id}" class="text-sky-300 hover:underline"><i class="fa-solid fa-rotate"></i> Rebuild</button><button type="button" data-ca="copy" data-id="${id}" class="text-sky-300 hover:underline"><i class="fa-regular fa-copy"></i> Copy notes</button></div>`;
         }
+        h += relatedNotes(it);
         h += `<div class="text-xs font-sans"><button type="button" data-ca="delete" data-id="${id}" class="text-red-300 hover:underline">Delete this issue</button></div></div>`;
         return h;
     }
@@ -6977,7 +6978,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
                 <span class="text-gray-400">${esc(ui.scan.msg)}${ui.scan.running ? ` (${ui.scan.done}/${ui.scan.total})` : ''}</span></div></div>`;
         if (ui.mode === 'sources') h += `<div class="space-y-3">${sourcesView()}</div>`;
         else {
-        h += `<div class="ca-grid"><div class="space-y-3">`;
+        h += `<div class="ca-grid"><div class="space-y-3">` + notePanel();
         if (!list.length) h += `<div class="bg-card p-6 rounded-xl border border-gray-700/60 text-xs text-gray-400 text-center space-y-1"><div>No issues here yet.</div><div>${ui.subject === 'ALL' ? 'Pick a subject, then press <b>Scan news</b>.' : 'Press <b>Scan news</b> to find this subject\'s major developments from June 2026.'}</div></div>`;
         else {
             const groups = {}; list.forEach(i => { (groups[i.month] = groups[i.month] || []).push(i); });
@@ -7011,6 +7012,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
         if (a === 'open') { ui.sel = id; ui.overlay = true; render(); }
         else if (a === 'close') { ui.overlay = false; render(); }
         else if (a === 'mode') { ui.mode = b.dataset.m; render(); }
+        else if (a === 'togglenotes') { ui.notesOpen = ui.notesOpen === false; render(); }
         else if (a === 'addfiles') { const f = document.getElementById('ca-src-file'); if (f) f.click(); }
         else if (a === 'addpaste') addPasted();
         else if (a === 'ftype') { sst.fType = b.dataset.v; render(); }
@@ -7275,6 +7277,22 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
             groups[k].forEach(n => { t += `\n### ${n.title} (${n.srcName}, ${n.pages})\n` + n.facts.map(f => '- ' + f).join('\n') + '\n' + (n.staticLink ? `Static link: ${n.staticLink}\n` : '') + (n.valueAddition.length ? 'Value addition: ' + n.valueAddition.join('; ') + '\n' : '') + (n.prelimsFacts.length ? 'Prelims: ' + n.prelimsFacts.join('; ') + '\n' : '') + (n.likelyQuestion ? `Likely question: ${n.likelyQuestion}\n` : ''); });
         });
         const blob = new Blob([t], { type: 'text/markdown' }), l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = `My_Source_Notes_${ui.gs}${sst.fType === 'ALL' ? '' : '_' + sst.fType.replace(/\W+/g, '')}_${new Date().toISOString().slice(0, 10)}.md`; document.body.appendChild(l); l.click(); l.remove();
+    }
+    // ---------- your source notes shown inside the Issues view ----------
+    const nbMatch = n => (ui.gs === 'ALL' || n.gs === ui.gs) && (ui.subject === 'ALL' || n.subject === ui.subject) && (ui.topic === 'ALL' || n.topic === ui.topic) && (!ui.q || norm(n.title + ' ' + n.facts.join(' ')).includes(norm(ui.q)));
+    function noteCard(n, compact) {
+        return `<details class="bg-card rounded-xl border border-emerald-600/30 p-3"><summary class="cursor-pointer flex flex-wrap items-center gap-2"><span class="text-sm font-semibold text-gray-100 flex-1">${esc(n.title)}</span><span class="text-[10px] px-1.5 py-0.5 rounded border border-emerald-600/50 text-emerald-300">${esc(typeOfSrc(n.srcId))}</span>${compact ? '' : `<span class="text-[10px] px-1.5 py-0.5 rounded border border-sky-500/30 text-sky-300">${esc(n.topic)}</span>`}<span class="text-[10px] text-gray-500">${esc(n.srcName.slice(0, 26))} ${esc(n.pages)}</span></summary>
+            <div class="mt-2 space-y-1.5">${bl(n.facts)}${n.staticLink ? `<div class="text-xs text-sky-300">Static link: ${esc(n.staticLink)}</div>` : ''}${n.valueAddition.length ? `<div class="text-xs text-emerald-300">Value addition:</div>${bl(n.valueAddition, 'text-emerald-100')}` : ''}${n.prelimsFacts.length ? `<div class="text-xs text-amber-300">For Prelims:</div>${bl(n.prelimsFacts, 'text-amber-100')}` : ''}${n.likelyQuestion ? `<div class="text-xs text-violet-200">Likely question: ${esc(n.likelyQuestion)}</div>` : ''}</div></details>`;
+    }
+    function notePanel() {
+        const l = notes.filter(nbMatch).filter(n => ui.kind !== 'P' || n.prelimsFacts.length);
+        if (!l.length) return notes.length ? `<div class="text-[11px] text-gray-500 px-1">No notes from your sources for this filter. <button type="button" data-ca="mode" data-m="sources" class="text-emerald-300 hover:underline">Open My Sources</button></div>` : '';
+        const open = ui.notesOpen !== false, shown = l.slice(0, 40);
+        return `<div class="rounded-xl border border-emerald-600/30 bg-emerald-900/5 p-3 space-y-2"><div class="flex flex-wrap items-center gap-3"><div class="text-xs font-bold uppercase tracking-wide text-emerald-300 font-sans"><i class="fa-solid fa-book-open-reader"></i> From your sources (${l.length})</div><button type="button" data-ca="togglenotes" class="text-[11px] text-sky-300 hover:underline">${open ? 'Hide' : 'Show'}</button><button type="button" data-ca="mode" data-m="sources" class="ml-auto text-[11px] text-emerald-300 hover:underline">Open My Sources</button></div>${open ? shown.map(n => noteCard(n, false)).join('') + (l.length > shown.length ? `<div class="text-[11px] text-gray-500">Showing 40 of ${l.length}. Narrow the filters or open My Sources.</div>` : '') : ''}</div>`;
+    }
+    function relatedNotes(it) {
+        const l = notes.filter(n => n.gs === it.gs && n.subject === it.subject && (n.topic === it.topic || sameIssue(n.title, it.title) || (toks(n.title + ' ' + it.title).size && [...toks(n.title)].filter(w => toks(it.title + ' ' + it.summary).has(w)).length >= 2)));
+        return l.length ? `<div class="rounded-lg border border-emerald-600/30 bg-emerald-900/5 p-3 space-y-2"><div class="text-xs font-bold uppercase tracking-wide text-emerald-300 font-sans"><i class="fa-solid fa-book-open-reader"></i> Related notes from your sources (${l.length})</div>${l.slice(0, 6).map(n => noteCard(n, true)).join('')}</div>` : '';
     }
     window.caRender = render;
     load();
