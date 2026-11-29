@@ -5585,11 +5585,26 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
         } catch (e) {}
         return ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
     }
-    function parseJsonArray(t) {
+    // An answer that was cut off in the middle (token limit) is still useful: keep every COMPLETE {...} object that arrived.
+    function salvageArray(c) {
+        const a = c.indexOf('['); if (a < 0) return null;
+        const out = []; let depth = 0, inStr = false, esc = false, start = -1;
+        for (let i = a + 1; i < c.length; i++) {
+            const ch = c[i];
+            if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+            if (ch === '"') { inStr = true; continue; }
+            if (ch === '{') { if (depth === 0) start = i; depth++; }
+            else if (ch === '}') { if (depth > 0 && --depth === 0 && start >= 0) { try { out.push(JSON.parse(c.slice(start, i + 1))); } catch (e) {} start = -1; } }
+            else if (ch === ']' && depth === 0) break;
+        }
+        return out.length ? out : null;
+    }
+    function parseJsonArray(t, salvage) {
         if (!t) return null;
         const c = t.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
-        const a = c.indexOf('['), b = c.lastIndexOf(']'); if (a < 0 || b <= a) return null;
-        try { const r = JSON.parse(c.slice(a, b + 1)); return Array.isArray(r) ? r : null; } catch (e) { return null; }
+        const a = c.indexOf('['), b = c.lastIndexOf(']');
+        if (a >= 0 && b > a) { try { const r = JSON.parse(c.slice(a, b + 1)); if (Array.isArray(r)) return r; } catch (e) {} }
+        return salvage ? salvageArray(c) : null;
     }
     // ===== Extraction engine: same design as the Prelims importer =====
     // local PDF text (Hindi removed) -> small page batches -> parallel workers -> key rotation, retries, model + provider failover
@@ -5619,10 +5634,12 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
         return ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
     }
     // One batch -> array of questions. Never throws until every key, model and provider has been tried.
-    async function callBatch(parts, label, expect) {
+    async function callBatch(parts, label, expect, opts) {
         const { gem, groq, or } = providerKeys();
         const hasFile = parts.some(p => p.inlineData);
         const ok = a => a && !(a.length === 0 && expect);
+        // opts (optional): { timeout, maxTokens, budget, salvage } - long answers (notes) need more time and room than a short question list
+        const tmo = hasFile ? 60000 : ((opts && opts.timeout) || 35000), maxTok = (opts && opts.maxTokens) || 8192, budget = (opts && opts.budget) || 120000, salv = !!(opts && opts.salvage);
         let last = 'All AI keys are busy or unavailable.';
         const t0 = Date.now(); let recited = false, empties = 0;   // recited = Gemini's copyright filter blocked this text on two tries (it is about the text, not the key)
         if (gem.length) {
@@ -5630,7 +5647,7 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
             for (let round = 0; round < 2; round++) {
                 const start = rr++;
                 for (let i = 0; i < gem.length; i++) {
-                    if (recited || Date.now() - t0 > 120000) break;   // blocked by the copyright filter, or this batch already used 2 minutes: go to the next provider
+                    if (recited || Date.now() - t0 > budget) break;   // blocked by the copyright filter, or this batch already used 2 minutes: go to the next provider
                     const key = gem[(start + i) % gem.length], kn = gem.indexOf(key) + 1;
                     if ((keyRest[key] || 0) > Date.now() && i < gem.length - 1) continue;   // this key is resting: use another one first
                     let skipKey = false;
@@ -5642,8 +5659,8 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
                                 for (let at = 0; at < 3; at++) {
                                     r = await fetchT(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${key}`, {
                                         method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: temp, maxOutputTokens: 8192, responseMimeType: 'application/json' } })
-                                    }, hasFile ? 60000 : 35000);
+                                        body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: temp, maxOutputTokens: maxTok, responseMimeType: 'application/json' } })
+                                    }, tmo);
                                     d = await r.json().catch(() => ({}));
                                     if (![500, 502, 503, 504].includes(r.status)) break;
                                     mainsStatus(`${label} - Gemini busy, retrying (${at + 1}/3)`); await sleep(2000 * (at + 1));
@@ -5656,18 +5673,18 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
                                 }
                                 const c = d.candidates && d.candidates[0];
                                 const txt = ((c && c.content && c.content.parts) || []).filter(p => !p.thought).map(p => p.text || '').join('');
-                                const arr = parseJsonArray(txt);
+                                const arr = parseJsonArray(txt, salv);
                                 if (ok(arr)) return arr;
                                 if (arr && arr.length === 0 && ++empties >= 2) return arr;   // two different answers agree there is no question on these pages: stop asking more keys
                                 last = `Gemini key #${kn} (${m}): unusable reply` + (c && c.finishReason ? ` [${c.finishReason}]` : '');
                                 if (c && c.finishReason === 'RECITATION' && temp > 0) { recited = true; break; }   // blocked twice: other keys will give the same result
                                 if (!(c && c.finishReason === 'RECITATION')) break;   // only Gemini's copyright filter is worth retrying on the same model
-                            } catch (e) { last = `Gemini key #${kn} (${m}): ${e.name === 'AbortError' ? `timed out (${hasFile ? 60 : 35}s)` : e.message}`; break; }
+                            } catch (e) { last = `Gemini key #${kn} (${m}): ${e.name === 'AbortError' ? `timed out (${Math.round(tmo / 1000)}s)` : e.message}`; break; }
                         }
                         if (skipKey || recited) break;
                     }
                 }
-                if (round === 0 && !recited && Date.now() - t0 < 120000 && /429|quota|RESOURCE_EXHAUSTED|busy|503/i.test(last)) { mainsStatus(`${label} - waiting for quota...`); await sleep(12000); } else break;
+                if (round === 0 && !recited && Date.now() - t0 < budget && /429|quota|RESOURCE_EXHAUSTED|busy|503/i.test(last)) { mainsStatus(`${label} - waiting for quota...`); await sleep(12000); } else break;
             }
         }
         if (recited) {
@@ -5682,7 +5699,7 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
                     const r = await fetchT('https://api.groq.com/openai/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + groq[i] }, body: JSON.stringify({ model: m, messages: oai, temperature: 0, max_tokens: 4096 }) }, 90000);
                     const d = await r.json().catch(() => ({}));
                     if (!r.ok || d.error) { last = `Groq #${i + 1} (${m}): ${(d.error && d.error.message) || 'HTTP ' + r.status}`; continue; }
-                    const arr = parseJsonArray(d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content); if (ok(arr)) return arr;
+                    const arr = parseJsonArray(d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content, salv); if (ok(arr)) return arr;
                 } catch (e) { last = `Groq #${i + 1}: ${e.message}`; }
             }
             for (let i = 0; i < or.length; i++) for (const m of ['openrouter/free', 'google/gemini-2.0-flash', 'openai/gpt-4o-mini']) {
@@ -5691,7 +5708,7 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
                     const r = await fetchT('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + or[i], 'HTTP-Referer': location.origin, 'X-Title': 'UPSC PYQ Analytics' }, body: JSON.stringify({ model: m, messages: oai, temperature: 0 }) }, 45000);
                     const d = await r.json().catch(() => ({}));
                     if (!r.ok || d.error) { last = `OpenRouter #${i + 1}: ${(d.error && d.error.message) || 'HTTP ' + r.status}`; continue; }
-                    const arr = parseJsonArray(d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content); if (ok(arr)) return arr;
+                    const arr = parseJsonArray(d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content, salv); if (ok(arr)) return arr;
                 } catch (e) { last = `OpenRouter #${i + 1}: ${e.message}`; }
             }
         }
@@ -7137,7 +7154,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
     const typeOfSrc = id => ((srcs.find(x => x.id === id) || {}).type) || 'Untyped';
     const nbKey = (gs, sub, tp, ft) => 'nb:' + gs + '|' + sub + '|' + tp + (ft && ft !== 'ALL' ? '#' + ft : '');
     const sst = { type: (() => { try { return localStorage.getItem('ca_src_type_sel') || 'Magazine'; } catch (e) { return 'Magazine'; } })(), fType: 'ALL', busy: false, stop: false, msg: '', paste: '', pasteName: '', orgBusy: '', auto: false, autoRun: false, redoOld: false, autoMsg: '', lastErr: '' };
-    const mArr = prompt => { const f = window.mainsApi && window.mainsApi.callBatch; if (!f) return Promise.reject(new Error('The AI engine is not ready. Reload the page.')); return f([{ text: prompt }], 'Source notes', false); };
+    const mArr = prompt => { const f = window.mainsApi && window.mainsApi.callBatch; if (!f) return Promise.reject(new Error('The AI engine is not ready. Reload the page.')); return f([{ text: prompt }], 'Source notes', false, { timeout: 90000, maxTokens: 16384, budget: 240000, salvage: true }); };
     async function readPdf(file) {
         if (!window.pdfjsLib) throw new Error('The PDF reader did not load. Check your internet and reload the page.');
         const doc = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise; let pages = [], scanned = 0;
@@ -7239,17 +7256,20 @@ Return ONLY a JSON array of strings: ["Article title 1", "Article title 2"]`;
         return arr.map(x => typeof x === 'string' ? x : (x && (x.title || x.name)) || '').map(x => String(x).trim()).filter(x => x.length > 3 && x.length < 160).slice(0, 150);
     }
     const arrStr = (x, n) => (Array.isArray(x) ? x : []).map(v => String(v || '').trim()).filter(Boolean).slice(0, n);
+    const whyFailed = m => { m = String(m || ''); return /copyright|blocked/i.test(m) ? 'blocked by Gemini copyright filter' : /timed out|no answer/i.test(m) ? 'AI took too long' : /quota|429|RESOURCE|rate|busy|503|limit/i.test(m) ? 'AI quota / busy' : /unusable|MAX_TOKENS|JSON|SAFETY|PROHIBITED/i.test(m) ? 'AI reply unreadable' : /API key|No API key|keys/i.test(m) ? 'API key problem' : 'other'; };
+    const noRetry = w => w === 'blocked by Gemini copyright filter' || w === 'API key problem';
     async function makeNotes(srcId, opts) {
         const src = srcs.find(x => x.id === srcId); if (!src || sst.busy) return;
         // redo = remake a source that was already fully read: the old notes of each part are replaced when the new ones arrive (and kept if nothing new comes back)
         const redo = !!(opts && opts.redo) || src.redo === true;
         if (redo && src.done.length >= src.chunks.length) src.done = [];
         if (redo) { src.redo = true; try { await putMany('srcs', [src]); } catch (e) {} }
-        sst.busy = true; sst.stop = false; sst.lastErr = ''; const tx = taxonomy(); let got = 0, failed = 0, doneNow = 0;
+        sst.busy = true; sst.stop = false; sst.lastErr = ''; const tx = taxonomy(); let got = 0, failed = 0, doneNow = 0; const failedSet = new Set(), why = {};
+        const errTxt = () => { const c = {}; failedSet.forEach(i => { c[why[i]] = (c[why[i]] || 0) + 1; }); const e = Object.entries(c); return e.length ? ' (' + e.map(([k, v]) => k + ' x' + v).join(', ') + ')' : ''; };
         if (src.type === 'Magazine' && !src.index) { sst.msg = `${src.name}: finding the magazine index...`; render(); try { src.index = await findIndex(src); await putMany('srcs', [src]); } catch (e) { src.index = null; sst.busy = false; sst.msg = 'Could not read the magazine index: ' + String(e.message || e).slice(0, 140) + ' Press "Make notes" again.'; render(); return; } }
         const todo = src.chunks.map((c, i) => i).filter(i => !src.done.includes(i)), total = src.chunks.length;
         const queue = todo.slice();
-        const upd = () => { sst.msg = `${src.name}: ${src.done.length} of ${total} parts read - ${got} notes made${failed ? ', ' + failed + ' part(s) failed' : ''}${sst.stop ? ' - stopping...' : ''}`; render(); };
+        const upd = () => { sst.msg = `${src.name}: ${src.done.length} of ${total} parts read - ${got} notes made${failed ? ', ' + failed + ' part(s) failed' + errTxt() : ''}${sst.stop ? ' - stopping...' : ''}`; render(); };
         upd();
         const worker = async () => {
             while (queue.length && !sst.stop) {
@@ -7270,14 +7290,21 @@ Return ONLY a JSON array of strings: ["Article title 1", "Article title 2"]`;
                         if (redo) { const pg = ch.a === ch.b ? 'p. ' + ch.a : 'pp. ' + ch.a + '-' + ch.b, keep = new Set(recs.map(r => r.id)), old = notes.filter(n => n.srcId === src.id && n.pages === pg && !keep.has(n.id)); for (const o of old) { await delOne('notes', o.id); notes.splice(notes.indexOf(o), 1); } }
                         await putMany('notes', recs); recs.forEach(r => { const k = notes.findIndex(n => n.id === r.id); if (k >= 0) notes[k] = r; else notes.push(r); });
                     }
-                    got += recs.length; src.done.push(i); if (src.done.length >= total) src.redo = false; src.notes = notes.filter(n => n.srcId === src.id).length; await putMany('srcs', [src]); doneNow++;
-                } catch (e) { failed++; console.warn('[notes]', e.message); sst.lastErr = String(e.message || e).slice(0, 160); }
+                    got += recs.length; if (failedSet.delete(i)) { failed = failedSet.size; delete why[i]; } src.done.push(i); if (src.done.length >= total) src.redo = false; src.notes = notes.filter(n => n.srcId === src.id).length; await putMany('srcs', [src]); doneNow++;
+                } catch (e) { failedSet.add(i); failed = failedSet.size; why[i] = whyFailed(e.message); console.warn('[notes]', e.message); sst.lastErr = String(e.message || e).slice(0, 160); }
                 upd();
             }
         };
         await Promise.all(Array.from({ length: Math.min(3, todo.length || 1) }, worker));
+        // one automatic second try for the parts that failed for a temporary reason (slow / busy / unreadable reply)
+        const again = [...failedSet].filter(i => !noRetry(why[i]));
+        if (again.length && !sst.stop) {
+            sst.msg = `${src.name}: trying the ${again.length} failed part(s) once more...`; render(); await new Promise(r => setTimeout(r, 4000));
+            again.forEach(i => queue.push(i));
+            await Promise.all(Array.from({ length: Math.min(2, again.length) }, worker));
+        }
         sst.busy = false; const stopped = sst.stop; sst.stop = false;
-        sst.msg = `${stopped ? 'Stopped' : 'Done'}: ${src.name} - ${src.done.length} of ${total} parts read, ${notes.filter(n => n.srcId === src.id).length} notes.${failed ? ' ' + failed + ' part(s) failed (' + (sst.lastErr || '') + '). Press "Make notes" again to retry them.' : ''}`;
+        sst.msg = `${stopped ? 'Stopped' : 'Done'}: ${src.name} - ${src.done.length} of ${total} parts read, ${notes.filter(n => n.srcId === src.id).length} notes.${failed ? ' ' + failed + ' part(s) failed' + errTxt() + ' - last error: ' + (sst.lastErr || '') + '. Press "Make notes" again to retry them.' : ''}`;
         render();
     }
     // ---------- one switch for ALL uploaded sources: ON = notes keep being made for every source (and for sources added later); OFF = stops ----------
