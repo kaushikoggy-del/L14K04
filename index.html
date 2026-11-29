@@ -4467,6 +4467,7 @@ function confirmSubmitCbt() {
             <span class="text-gray-500">${esc(paused && !verifyOn() ? 'Paused' : lastMsg)}${(!paused && /busy|limit|quota/i.test(lastMsg) && strictOn()) ? ` <button type="button" onclick="explToggleStrict()" class="ml-2 px-2 py-0.5 rounded border border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/30 font-semibold">Turn Strict OFF - let Groq continue (unverified)</button>` : ''}</span>
             <span class="flex flex-wrap gap-3">
               <button type="button" onclick="explToggleVerify()" class="text-emerald-300 hover:underline">${verifyOn() ? 'Stop verifying' : 'Verify with Gemini'}${unv ? ' (' + unv + ')' : ''}</button>
+              <button type="button" onclick="explTestKeys()" class="text-gray-300 hover:underline" title="Tests every key once with Google Search and tells which ones can verify">Check keys</button>
               <button type="button" onclick="explCycleVerifyModel()" title="Model used to fact-check. Click to switch: 3.8 Flash / 4 Argon / 4 Carbon" class="text-sky-300 hover:underline">Verify model: ${verifyModelLabel()}</button>
               <button type="button" onclick="explToggleStrict()" title="Strict = explanations written only with Gemini web search" class="px-2 py-0.5 rounded border font-semibold ${strictOn() ? 'border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/30' : 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/30'}">${strictOn() ? 'Strict is ON - click to turn OFF' : 'Strict is OFF - click to turn ON'}</button>
               <button type="button" onclick="explToggleAlt()" class="text-amber-300 hover:underline">Groq fallback: ${altOff() ? 'OFF' : 'ON'}</button>
@@ -4596,9 +4597,15 @@ If reliable sources clearly disagree with the official key, add a last line star
         catch (e) { throw new ExplErr(e.name === 'AbortError' ? 'Timed out' : 'Network: ' + e.message, 'net'); }
         let d = {}; try { d = await r.json(); } catch (e) {}
         if (!r.ok) {
-            const m = (d.error && d.error.message) || ('HTTP ' + r.status);
+            let m = (d.error && d.error.message) || ('HTTP ' + r.status), zeroQuota = false;
+            if (r.status === 429) {   // Google lists the exact quota that was hit: keep it, it tells whether it is a per-minute / per-day limit or no access at all (limit 0)
+                const det = (d.error && d.error.details) || [], bits = [];
+                det.forEach(x => { (x.violations || []).forEach(v => { const id = String(v.quotaId || v.quotaMetric || '').replace(/^.*\//, ''); if (id) { bits.push(id + (v.quotaValue !== undefined ? ' limit ' + v.quotaValue : '')); if (String(v.quotaValue) === '0') zeroQuota = true; } }); });
+                if (bits.length) m += ' [quota: ' + Array.from(new Set(bits)).join('; ') + ']';
+                if (/limit:\s*0\b/i.test(m)) zeroQuota = true;
+            }
             const keyBad = /api[ _-]?key|leaked|expired|suspended|disabled|referer/i.test(m);
-            const kind = r.status === 429 ? 'quota' : r.status === 401 ? 'key' : r.status === 403 ? (keyBad ? 'key' : 'model') : r.status === 503 ? 'busy' : (r.status === 400 || r.status === 404) ? 'model' : 'other';   // 403 about the model / plan (e.g. not on the free tier) = model problem, the key is fine
+            const kind = r.status === 429 ? (zeroQuota ? 'model' : 'quota') : r.status === 401 ? 'key' : r.status === 403 ? (keyBad ? 'key' : 'model') : r.status === 503 ? 'busy' : (r.status === 400 || r.status === 404) ? 'model' : 'other';   // 403 about the model / plan (e.g. not on the free tier) = model problem, the key is fine
             throw new ExplErr(`${r.status} [${model}${useSearch ? ' +search' : ''}]: ${m}`, kind);
         }
         const c = d.candidates && d.candidates[0];
@@ -4608,6 +4615,33 @@ If reliable sources clearly disagree with the official key, add a last line star
         ((c.groundingMetadata && c.groundingMetadata.groundingChunks) || []).forEach(g => { if (g.web && g.web.uri && !seen.has(g.web.uri)) { seen.add(g.web.uri); sources.push({ uri: g.web.uri, title: g.web.title || '' }); } });
         return { text, sources: sources.slice(0, (opts && opts.maxSources) || 6), grounded: useSearch };
     }
+    // ----- Check keys: which of my keys can really use Google Search with which model right now? -----
+    window.explTestKeys = async function () {
+        const keys = getKeys(); if (!keys.length) { showPopup({ title: 'No Gemini keys', type: 'warn', html: '<div>Add Gemini keys in the API Key Vault first.</div>' }); return; }
+        const models = Array.from(new Set([verifyModelPref(), 'gemini-2.5-flash'])), tasks = [];
+        keys.forEach(k => models.forEach(m => tasks.push([k, m])));
+        const res = {}; models.forEach(m => { res[m] = { ok: [], bad: {} }; });
+        let done = 0, i = 0; const total = tasks.length, savedMsg = lastMsg;
+        const worker = async () => {
+            while (i < tasks.length) {
+                const [k, m] = tasks[i++];
+                try { await callOnce(k, m, { id: 'keytest' }, true, { prompt: 'Use Google Search and answer in one short sentence: who is the Prime Minister of India today?', maxTokens: 1024, timeoutMs: 45000 }); res[m].ok.push(k.slice(-4)); }
+                catch (e) {
+                    if (e.kind === 'empty') res[m].ok.push(k.slice(-4));   // the key works (the model only spent its tokens on thinking)
+                    else { const msg = String(e.message || ''), q = (msg.match(/\[quota: ([^\]]+)\]/) || [])[1], why = e.kind === 'quota' ? ('Limit reached' + (q ? ' - ' + q : '')) : e.kind === 'model' ? ('Not available for this key' + (q ? ' - ' + q : (/^\d+ /.test(msg) ? ' - ' + msg.slice(0, 90) : ''))) : e.kind === 'key' ? 'Key rejected: ' + msg.slice(0, 80) : e.kind === 'busy' ? 'Google busy (503)' : 'Problem: ' + msg.slice(0, 80);
+                        (res[m].bad[why] = res[m].bad[why] || []).push(k.slice(-4)); }
+                }
+                done++; lastMsg = `Checking keys: ${done} of ${total} done...`; updateBar();
+            }
+        };
+        await Promise.all(Array.from({ length: 6 }, worker));
+        lastMsg = savedMsg; updateBar();
+        const label = m => m === 'gemini-2.5-flash' ? '2.5 Flash' : ((VERIFY_CHOICES.find(c => c[0] === m) || [0, m])[1]);
+        const html = models.map(m => { const r = res[m], bad = Object.entries(r.bad).sort((a, b) => b[1].length - a[1].length);
+            return `<div class="border border-gray-700/60 rounded-lg p-3 space-y-1"><div class="font-bold text-sm text-gray-100">${esc(label(m))} (with Google Search): <span class="${r.ok.length ? 'text-emerald-300' : 'text-rose-300'}">${r.ok.length} of ${keys.length} keys work</span></div>` +
+                bad.map(([w, l]) => `<div class="text-xs text-gray-300"><b>${l.length}</b> keys: ${esc(w)}</div>`).join('') + `</div>`; }).join('');
+        showPopup({ title: 'Key check result', type: 'info', html: `<div class="space-y-2 max-h-[60vh] overflow-y-auto">${html}</div><div class="text-xs text-gray-400">"Not available for this key" / "limit 0" means Google gives that key no access to Google Search on that model (usually a free key). "Limit reached" with a per-day name means the daily limit is used up and comes back after Google's reset. Only keys listed as working can verify.</div>` });
+    };
     const keyCool = {}, keyQFails = {};
     const modelOk = {};   // per key: the model that last worked (tried first next time)
     const deadModel = {};   // model -> time until it is skipped: Google answered 404 (model no longer served), so do not waste a call on it every time
