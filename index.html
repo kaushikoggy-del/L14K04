@@ -7075,7 +7075,7 @@ ${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
     const mArr = prompt => { const f = window.mainsApi && window.mainsApi.callBatch; if (!f) return Promise.reject(new Error('The AI engine is not ready. Reload the page.')); return f([{ text: prompt }], 'Source notes', false); };
     async function readPdf(file) {
         if (!window.pdfjsLib) throw new Error('The PDF reader did not load. Check your internet and reload the page.');
-        const doc = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise, pages = []; let scanned = 0;
+        const doc = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise; let pages = [], scanned = 0;
         for (let n = 1; n <= doc.numPages; n++) {
             sst.msg = `Reading ${file.name}: page ${n} of ${doc.numPages}...`; if (n % 5 === 0) render();
             const c = await (await doc.getPage(n)).getTextContent(); let y = null, line = '', out = '';
