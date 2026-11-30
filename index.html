@@ -8082,6 +8082,24 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         localStorage.setItem(HUB_STORE_KEY, JSON.stringify(items));
     }
 
+    // Safe navigation helper (avoids private `state` ReferenceError)
+    window.openEssayFodderAndHub = function (openDrawer = true) {
+        if (typeof switchTab === 'function') switchTab('insights');
+        setTimeout(() => {
+            const fodderTabBtn = document.querySelector('#insights-root [data-view="fodder"]');
+            if (fodderTabBtn) fodderTabBtn.click();
+            if (openDrawer) {
+                setTimeout(() => {
+                    injectEssayFodderEnhancements();
+                    const hubBtn = document.getElementById('btn-open-fodder-hub');
+                    if (hubBtn && (!document.getElementById('essay-fodder-hub-drawer') || document.getElementById('essay-fodder-hub-drawer').classList.contains('hidden'))) {
+                        hubBtn.click();
+                    }
+                }, 150);
+            }
+        }, 50);
+    };
+
     // 1. TOP-BAR INJECTOR: Places BOTH "Fodder Hub" and "Generate All" side-by-side next to "2 model essays ready"
     let genAllRunning = false;
     let genAllStopFlag = false;
@@ -8090,13 +8108,6 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         const fodderRoot = document.getElementById('fodder-root');
         if (!fodderRoot || fodderRoot.offsetParent === null) return;
 
-        // Clean up any old mispositioned button if present
-        const oldMisplaced = document.getElementById('btn-generate-all-essays');
-        if (oldMisplaced && !oldMisplaced.closest('#essay-top-action-group')) {
-            oldMisplaced.parentElement?.remove();
-        }
-
-        // Find the top header row ("Essay Fodder - model essays, theme by theme | 2 model essays ready")
         const readyBadge = Array.from(fodderRoot.querySelectorAll('span, div, p')).find(el =>
             el.children.length <= 1 && /\d+\s*model essays ready/i.test(el.textContent)
         );
@@ -8143,14 +8154,12 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         const startTime = Date.now();
 
         try {
-            // Find every theme accordion header in Essay Fodder (e.g. "▸ On Change, Permanence & Identity 7 asked")
             const themeHeaders = Array.from(fodderRoot.querySelectorAll('div, button, summary')).filter(el =>
                 /\d+\s*asked/i.test(el.textContent) &&
                 /\d+\s*\/\s*\d+\s*model essays/i.test(el.textContent) &&
                 el.querySelectorAll('div').length <= 6
             );
 
-            // Deduplicate nested containers so we get exact theme cards
             const themeCards = themeHeaders.filter((el, idx, arr) =>
                 !arr.some((other, oIdx) => oIdx !== idx && other.contains(el) && other.textContent.length < el.textContent.length)
             );
@@ -8159,7 +8168,6 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
                 if (genAllStopFlag) break;
                 const card = themeCards[tIdx];
 
-                // Check if this theme is already 100% done (e.g. "8/8 model essays")
                 const ratioMatch = card.textContent.match(/(\d+)\s*\/\s*(\d+)\s*model essays/i);
                 if (ratioMatch && parseInt(ratioMatch[1], 10) >= parseInt(ratioMatch[2], 10)) {
                     continue;
@@ -8168,7 +8176,6 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
                 const themeTitle = (card.textContent.split(/\d+\s*asked/i)[0] || `Theme ${tIdx + 1}`)
                     .replace(/^[▼▸►▶\s]+/, '').trim();
 
-                // Expand this theme if its "Generate arguments" buttons aren't visible yet
                 let genBtns = Array.from(card.querySelectorAll('button')).filter(b => /Generate arguments/i.test(b.textContent));
                 if (genBtns.length === 0) {
                     const clickable = card.querySelector('[onclick], button, summary') || card.firstElementChild || card;
@@ -8198,7 +8205,6 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
                     targetBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
                     targetBtn.click();
 
-                    // Wait until this essay finishes generating (max 95s)
                     let waited = 0;
                     while (waited < 95000) {
                         await new Promise(r => setTimeout(r, 1500));
@@ -8208,7 +8214,6 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
                         if (!stillBusy) break;
                     }
 
-                    // 6-second cooldown between essays so free Gemini/Groq keys never hit rate limits
                     if (!genAllStopFlag) {
                         if (status) status.textContent = `Saved! Cooling down 6s before next essay (${generatedCount} done)...`;
                         await new Promise(r => setTimeout(r, 6000));
@@ -8233,7 +8238,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         }
     }
 
-    // 2. FODDER HUB DRAWER (Inside Essay Fodder)
+    // 2. FODDER HUB DRAWER
     function toggleFodderHubDrawer() {
         let drawer = document.getElementById('essay-fodder-hub-drawer');
         if (drawer) {
@@ -8310,7 +8315,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
                     <p class="text-[11px] text-slate-400">Curated anecdotes, Argument–Example–Resolution blocks, antithesis angles, synthesis & quotes organized by theme.</p>
                 </div>
                 <div class="flex items-center gap-2">
-                    <button type="button" onclick="switchTab('import'); setImportMode('mains'); document.getElementById('mains-paper').value='ESSAY_HUB'; document.getElementById('mains-paper').dispatchEvent(new Event('change'));" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold">
+                    <button type="button" onclick="if(typeof switchTab==='function')switchTab('import'); if(typeof setImportMode==='function')setImportMode('mains'); const mp=document.getElementById('mains-paper'); if(mp){mp.value='ESSAY_HUB'; mp.dispatchEvent(new Event('change'));}" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold">
                         <i class="fa-solid fa-upload"></i> + Upload Material
                     </button>
                     <button type="button" onclick="window.exportFodderHubMd()" class="px-3 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-600 text-white text-xs font-bold">
@@ -8396,7 +8401,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         a.click();
     };
 
-    // 3. ESSAY HUB AI EXTRACTOR (Triggered from Import & AI Tagger -> Mains -> Paper: "Essay Hub")
+    // 3. ESSAY HUB AI EXTRACTOR
     window.processEssayHubUpload = async function () {
         const rawText = (document.getElementById('mains-raw-text')?.value || '').trim();
         const fileInput = document.getElementById('mains-file');
@@ -8552,7 +8557,7 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
                             <span class="font-bold text-sm text-violet-300">
                                 <i class="fa-solid fa-circle-check text-emerald-400 mr-1"></i> Added ${newEntries.length} High-Edge Items to Essay Fodder Hub!
                             </span>
-                            <button type="button" onclick="switchTab('insights'); state.view='fodder'; renderInsights(); setTimeout(() => { const b = document.getElementById('btn-open-fodder-hub'); if (b) b.click(); }, 150);" class="px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold shadow">
+                            <button type="button" onclick="window.openEssayFodderAndHub(true)" class="px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold shadow">
                                 Open Essay Fodder Hub →
                             </button>
                         </div>
