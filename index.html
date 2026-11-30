@@ -8472,7 +8472,161 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         a.click();
     };
 
-    // 3. ESSAY HUB AI EXTRACTOR (Exact verbatim notes & quotes preservation + clean source label)
+    // 3. ESSAY HUB AI EXTRACTOR (Full Multi-Key Rotation, Model Discovery, Groq Failover & Partial JSON Salvage)
+    function salvageHubJson(rawStr) {
+        if (!rawStr) return [];
+        const cleaned = rawStr.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
+        const a = cleaned.indexOf('[');
+        if (a < 0) return [];
+        const b = cleaned.lastIndexOf(']');
+        if (b > a) {
+            try {
+                const parsed = JSON.parse(cleaned.slice(a, b + 1));
+                if (Array.isArray(parsed)) return parsed;
+            } catch (_) {}
+        }
+        // Salvage complete {...} objects if response got truncated at token limit
+        const out = [];
+        let depth = 0, inStr = false, esc = false, start = -1;
+        for (let i = a + 1; i < cleaned.length; i++) {
+            const ch = cleaned[i];
+            if (inStr) {
+                if (esc) esc = false;
+                else if (ch === '\\') esc = true;
+                else if (ch === '"') inStr = false;
+                continue;
+            }
+            if (ch === '"') { inStr = true; continue; }
+            if (ch === '{') { if (depth === 0) start = i; depth++; }
+            else if (ch === '}') {
+                if (depth > 0 && --depth === 0 && start >= 0) {
+                    try { out.push(JSON.parse(cleaned.slice(start, i + 1))); } catch (_) {}
+                    start = -1;
+                }
+            }
+        }
+        return out;
+    }
+
+    async function callHubBatchWithFailover(parts, label, geminiKeys, groqKeys, orKeys, btn) {
+        const hasImage = parts.some(p => p.inlineData);
+        let lastErr = 'All configured API keys failed.';
+
+        // 1. Discover live Gemini models from first working key
+        let gemModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'];
+        if (geminiKeys.length > 0) {
+            try {
+                const mr = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${geminiKeys[0]}`);
+                const md = await mr.json();
+                if (mr.ok && Array.isArray(md.models)) {
+                    const valid = md.models
+                        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+                        .map(m => m.name.replace(/^models\//, ''))
+                        .filter(n => /flash/i.test(n) && !/tts|audio|image|robotics|computer|custom|embedding|aqa|exp|live/i.test(n));
+                    if (valid.length > 0) gemModels = valid.slice(0, 4);
+                }
+            } catch (_) {}
+        }
+
+        // 2. Try ALL Gemini keys with rotation + model fallback
+        for (let k = 0; k < geminiKeys.length; k++) {
+            const gKey = geminiKeys[k];
+            for (const model of gemModels) {
+                if (btn) btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${label} • Gemini #${k + 1}/${geminiKeys.length} (${model})...`;
+                try {
+                    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${gKey}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: [{ role: 'user', parts }],
+                            generationConfig: { temperature: 0.2, maxOutputTokens: 16384, responseMimeType: 'application/json' }
+                        })
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok || data.error) {
+                        const msg = data.error?.message || `HTTP ${res.status}`;
+                        lastErr = `Gemini #${k + 1} (${model}): ${msg}`;
+                        // Key-level error (401/403/429 quota) -> move straight to next key
+                        if ([401, 403, 429].includes(res.status) || /API_KEY_INVALID|API key not valid|quota|RESOURCE_EXHAUSTED|expired/i.test(msg)) {
+                            break;
+                        }
+                        continue;
+                    }
+                    const cand = data.candidates?.[0];
+                    const rawReply = (cand?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
+                    const items = salvageHubJson(rawReply);
+                    if (items.length > 0) return items;
+                    lastErr = `Gemini #${k + 1} (${model}): Empty/blocked reply (${cand?.finishReason || 'no items'})`;
+                } catch (e) {
+                    lastErr = `Gemini #${k + 1} (${model}): ${e.message}`;
+                }
+            }
+        }
+
+        // 3. Automatic Failover to Groq (for text batches)
+        if (groqKeys.length > 0 && !hasImage) {
+            const textPrompt = parts.filter(p => p.text).map(p => p.text).join('\n\n');
+            const gModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
+            for (let k = 0; k < groqKeys.length; k++) {
+                for (const gm of gModels) {
+                    if (btn) btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${label} • Groq #${k + 1} (${gm})...`;
+                    try {
+                        const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${groqKeys[k]}` },
+                            body: JSON.stringify({
+                                model: gm,
+                                messages: [{ role: 'user', content: textPrompt }],
+                                temperature: 0.2,
+                                max_tokens: 4096
+                            })
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok || data.error) {
+                            lastErr = `Groq #${k + 1}: ${data.error?.message || `HTTP ${res.status}`}`;
+                            continue;
+                        }
+                        const items = salvageHubJson(data.choices?.[0]?.message?.content || '');
+                        if (items.length > 0) return items;
+                    } catch (e) {
+                        lastErr = `Groq #${k + 1}: ${e.message}`;
+                    }
+                }
+            }
+        }
+
+        // 4. Automatic Failover to OpenRouter
+        if (orKeys.length > 0 && !hasImage) {
+            const textPrompt = parts.filter(p => p.text).map(p => p.text).join('\n\n');
+            for (let k = 0; k < orKeys.length; k++) {
+                if (btn) btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> ${label} • OpenRouter #${k + 1}...`;
+                try {
+                    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${orKeys[k]}`,
+                            'HTTP-Referer': window.location.origin,
+                            'X-Title': 'UPSC PYQ Analytics'
+                        },
+                        body: JSON.stringify({
+                            model: 'openrouter/free',
+                            messages: [{ role: 'user', content: textPrompt }],
+                            temperature: 0.2
+                        })
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    if (res.ok && !data.error) {
+                        const items = salvageHubJson(data.choices?.[0]?.message?.content || '');
+                        if (items.length > 0) return items;
+                    }
+                } catch (_) {}
+            }
+        }
+
+        throw new Error(lastErr);
+    }
+
     window.processEssayHubUpload = async function () {
         const rawText = (document.getElementById('mains-raw-text')?.value || '').trim();
         const fileInput = document.getElementById('mains-file');
@@ -8494,7 +8648,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         const cleanFileLabel = fileObj ? fileObj.name.replace(/\.[^.]+$/, '').slice(0, 35) : 'Essay Notes';
         const origBtnHtml = btn.innerHTML;
         btn.disabled = true;
-        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Senior UPSC Evaluator extracting exact Essay Fodder...';
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Preparing Essay Hub material...';
 
         try {
             const knownThemes = Array.from(document.querySelectorAll('#fodder-root h3, #fodder-root [class*="font-bold"]'))
@@ -8528,8 +8682,11 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
                 }
                 const isDigital = pageTexts.join('').replace(/\s+/g, '').length > doc.numPages * 120;
                 if (isDigital) {
-                    for (let p = 0; p < pageTexts.length; p += 3) {
-                        batches.push({ parts: [{ text: evaluatorPrompt + '\n\nMATERIAL:\n' + pageTexts.slice(p, p + 3).join('\n\n') }], label: `Pages ${p + 1}-${Math.min(p + 3, pageTexts.length)}` });
+                    for (let p = 0; p < pageTexts.length; p += 2) {
+                        const chunk = pageTexts.slice(p, p + 2).join('\n\n').trim();
+                        if (chunk.length > 30) {
+                            batches.push({ parts: [{ text: evaluatorPrompt + '\n\nMATERIAL:\n' + chunk }], label: `P.${p + 1}-${Math.min(p + 2, pageTexts.length)}` });
+                        }
                     }
                 } else {
                     for (let p = 1; p <= doc.numPages; p++) {
@@ -8540,7 +8697,7 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
                         await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
                         batches.push({
                             parts: [{ text: evaluatorPrompt }, { inlineData: { mimeType: 'image/jpeg', data: cv.toDataURL('image/jpeg', 0.8).split(',')[1] } }],
-                            label: `Page ${p}/${doc.numPages}`
+                            label: `P.${p}/${doc.numPages}`
                         });
                     }
                 }
@@ -8556,56 +8713,39 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
                     label: fileObj.name
                 });
             } else {
-                batches.push({ parts: [{ text: evaluatorPrompt + '\n\nMATERIAL:\n' + rawText }], label: 'Pasted Text' });
+                // Split long pasted text into 4000-char chunks so output never truncates
+                for (let i = 0; i < rawText.length; i += 4000) {
+                    batches.push({
+                        parts: [{ text: evaluatorPrompt + '\n\nMATERIAL:\n' + rawText.slice(i, i + 4000) }],
+                        label: `Part ${Math.floor(i / 4000) + 1}`
+                    });
+                }
             }
 
             const geminiKeys = keys.filter(k => k.startsWith('AIza') || k.startsWith('AQ.'));
             const groqKeys = keys.filter(k => k.startsWith('gsk_'));
+            const orKeys = keys.filter(k => k.startsWith('sk-or-'));
             let extractedAll = [];
+            let batchErrors = [];
 
             for (let b = 0; b < batches.length; b++) {
-                btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Extracting Essay Fodder (${batches[b].label})...`;
-                let rawReply = '';
-
-                if (geminiKeys.length > 0) {
-                    const gKey = geminiKeys[b % geminiKeys.length];
-                    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${gKey}`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            contents: [{ role: 'user', parts: batches[b].parts }],
-                            generationConfig: { temperature: 0.15, maxOutputTokens: 8192, responseMimeType: 'application/json' }
-                        })
-                    });
-                    const data = await res.json();
-                    rawReply = (data?.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('');
-                } else if (groqKeys.length > 0 && !batches[b].parts.some(p => p.inlineData)) {
-                    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${groqKeys[0]}` },
-                        body: JSON.stringify({
-                            model: 'llama-3.3-70b-versatile',
-                            messages: [{ role: 'user', content: batches[b].parts[0].text }],
-                            temperature: 0.15,
-                            max_tokens: 4096
-                        })
-                    });
-                    const data = await res.json();
-                    rawReply = data?.choices?.[0]?.message?.content || '';
-                }
-
-                const cleaned = rawReply.replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
-                const m = cleaned.match(/\[\s*\{[\s\S]*\}\s*\]/);
-                if (m) {
-                    try {
-                        const arr = JSON.parse(m[0]);
-                        if (Array.isArray(arr)) extractedAll.push(...arr);
-                    } catch (_) {}
+                try {
+                    const items = await callHubBatchWithFailover(
+                        batches[b].parts,
+                        `Batch ${b + 1}/${batches.length} (${batches[b].label})`,
+                        geminiKeys,
+                        groqKeys,
+                        orKeys,
+                        btn
+                    );
+                    extractedAll.push(...items);
+                } catch (bErr) {
+                    batchErrors.push(`${batches[b].label}: ${bErr.message}`);
                 }
             }
 
             if (extractedAll.length === 0) {
-                throw new Error('Could not extract structured essay fodder. Ensure the file/text contains readable essay content and an active API key.');
+                throw new Error(batchErrors[0] || 'No structured items returned by AI.');
             }
 
             const existing = loadHubItems();
@@ -8656,16 +8796,6 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
             btn.innerHTML = origBtnHtml;
         }
     };
-
-    document.addEventListener('change', e => {
-        if (e.target && e.target.id === 'mains-paper') {
-            const isHub = e.target.value === 'ESSAY_HUB';
-            const yrEl = document.getElementById('mains-year');
-            const expEl = document.getElementById('mains-expected');
-            if (yrEl) yrEl.disabled = isHub;
-            if (expEl) expEl.disabled = isHub;
-        }
-    });
 
     setInterval(injectEssayFodderEnhancements, 600);
 })();
