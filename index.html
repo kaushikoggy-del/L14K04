@@ -8018,7 +8018,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
 
 <script>try{localStorage.removeItem('app_pw_v1');sessionStorage.removeItem('app_unlocked');}catch(e){}</script>
 <script>
-// ===== ESSAY HUB (IFRA SHAMS ANSARI FRAMEWORK) + TOP-BAR "GENERATE ALL" + LAST BATCH ACTIONS =====
+// ===== ESSAY HUB (IFRA SHAMS ANSARI FRAMEWORK) + TOP-BAR "GENERATE ALL" + CLEAN SOURCE & VERBATIM EXTRACTION =====
 (function () {
     const HUB_STORE_KEY = 'upsc_essay_hub_fodder_v1';
     const HUB_LAST_BATCH_KEY = 'upsc_essay_hub_last_batch_ids_v1';
@@ -8031,7 +8031,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
             category: 'Thesis (Argument-Example-Resolution)',
             title: 'Non-Linear Transformation & Metamorphosis',
             content: 'Argument: True transformation is never linear; periods of apparent stillness or wandering build inner capacity.\nExample: A caterpillar on the ground undergoing metamorphosis inside a cocoon, or Dick Fosbury inventing the Fosbury Flop in high jump by challenging orthodox technique.\nResolution: What society labels as aimless wandering is often the incubation phase required before flight.',
-            source: 'Ifra Shams Ansari (AIR 24, 140 Marks)'
+            source: 'Ifra Shams Ansari (AIR 24)'
         },
         {
             id: 'ifra_seed_2',
@@ -8039,7 +8039,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
             category: 'Introduction Hooks & Anecdotes',
             title: 'Interstellar & Romanticism Driving Science',
             content: 'Anecdote: In Christopher Nolan\'s Interstellar, Dr. Amelia Brand argues that love and human intuition transcend dimensions, giving purpose to cold scientific equations—and scientists traverse galaxies only to find a way back home.\nLink to Topic: Anchor keywords ("romanticism" = passion/idealism, "scientific" = precision/method) directly inside the hook so the examiner sees immediate relevance.',
-            source: 'Ifra Shams Ansari (AIR 24, 140 Marks)'
+            source: 'Ifra Shams Ansari (AIR 24)'
         },
         {
             id: 'ifra_seed_3',
@@ -8047,7 +8047,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
             category: 'Antithesis Angles',
             title: 'The Cost of Unanchored Wandering',
             content: 'Antithesis (Give real space, not a token paragraph): Sometimes it is in the very nature of wandering to get lost when there is no grounding or support system. Contrast M.S. Dhoni\'s purposeful risk-taking with his lesser-known friend who drifted into substance abuse, or a solo expedition film where isolation turns exploration into tragedy.',
-            source: 'Ifra Shams Ansari (AIR 24, 140 Marks)'
+            source: 'Ifra Shams Ansari (AIR 24)'
         },
         {
             id: 'ifra_seed_4',
@@ -8055,7 +8055,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
             category: 'Synthesis & Conclusions',
             title: 'Holding the Tension + Poetic Closure',
             content: 'Synthesis: Life is like a train station where people reach intended destinations or get dropped at unexpected platforms; therefore, wandering must balance risk with purpose and grounding—holding the tension rather than giving a preachy "should" or neutral evening-out.\nClosing Lines: Pair Robert Frost\'s "Two roads diverged in a wood..." (with brief context) or Maya Angelou\'s "Still I Rise", then circle back to your opening anecdote.',
-            source: 'Ifra Shams Ansari (AIR 24, 140 Marks)'
+            source: 'Ifra Shams Ansari (AIR 24)'
         },
         {
             id: 'ifra_seed_5',
@@ -8063,7 +8063,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
             category: 'Quotes & Poems',
             title: 'Resonance Over Reverberations & Defying Norms',
             content: '• "A good essay has resonance, not reverberations—soul and takeaway, not empty jargon."\n• "The rear-view mirror is extremely important" (look back to move forward).\n• Nature Anecdote: The small black beetle with tender wings that aerodynamics said could not fly, yet flew because it did not know the rulebook—illustrating how social norms limit human potential.',
-            source: 'Ifra Shams Ansari (AIR 24, 140 Marks)'
+            source: 'Ifra Shams Ansari (AIR 24)'
         }
     ];
 
@@ -8085,7 +8085,6 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         if (btn) btn.innerHTML = `<i class="fa-solid fa-layer-group"></i> Fodder Hub (${items.length})`;
     }
 
-    // Tracks the last uploaded batch of items (auto-detects items added above the 5 seed items if uploaded just before this update)
     function getLastBatchItems() {
         const all = loadHubItems();
         try {
@@ -8097,7 +8096,6 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
             }
         } catch (_) {}
 
-        // Fallback: all non-seed items at the top of the list (e.g., your 103 items uploaded right before)
         const nonSeed = all.filter(it => !String(it.id).startsWith('ifra_seed_'));
         if (nonSeed.length > 0) {
             localStorage.setItem(HUB_LAST_BATCH_KEY, JSON.stringify(nonSeed.map(x => x.id)));
@@ -8148,7 +8146,6 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         alert(`Added all ${lastItems.length} items from your last upload into Smart Note: "${active.title}"!`);
     };
 
-    // Safe navigation helper
     window.openEssayFodderAndHub = function (openDrawer = true) {
         if (typeof switchTab === 'function') switchTab('insights');
         setTimeout(() => {
@@ -8166,7 +8163,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         }, 50);
     };
 
-    // 1. TOP-BAR INJECTOR: Places BOTH "Fodder Hub" and "Generate All" side-by-side next to "model essays ready"
+    // 1. TOP-BAR INJECTOR
     let genAllRunning = false;
     let genAllStopFlag = false;
 
@@ -8198,7 +8195,6 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         }
     }
 
-    // Progressive, theme-by-theme "Generate All" runner across ALL themes
     async function toggleGenerateAllEssays() {
         const btn = document.getElementById('btn-generate-all-essays');
         const status = document.getElementById('gen-all-status');
@@ -8429,8 +8425,10 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
                                         it.category.includes('Synthesis') ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' :
                                         it.category.includes('Quotes') ? 'bg-purple-500/20 text-purple-300 border-purple-500/30' :
                                         'bg-amber-500/20 text-amber-300 border-amber-500/30';
+                                    // Clean short source label (never let full content spill into footer)
+                                    const cleanSource = String(it.source || 'Uploaded Material').split('\n')[0].slice(0, 38);
                                     return `
-                                    <div class="bg-slate-950/90 border border-slate-800 rounded-lg p-3 space-y-2 flex flex-col justify-between">
+                                    <div class="bg-slate-950/90 border border-slate-800 rounded-lg p-3 space-y-2 flex flex-col justify-between overflow-hidden">
                                         <div class="space-y-1.5">
                                             <div class="flex items-center justify-between gap-2">
                                                 <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${badgeColor}">${escH(it.category)}</span>
@@ -8439,9 +8437,9 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
                                             <div class="font-bold text-xs text-slate-100">${escH(it.title)}</div>
                                             <div class="text-xs text-slate-300 whitespace-pre-line font-pyq-text leading-relaxed">${escH(it.content)}</div>
                                         </div>
-                                        <div class="flex items-center justify-between pt-2 border-t border-slate-800/80 text-[10px] text-slate-500">
-                                            <span class="truncate max-w-[55%]">Source: ${escH(it.source || 'Uploaded Material')}</span>
-                                            <div class="flex items-center gap-2.5">
+                                        <div class="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80 text-[10px] text-slate-500">
+                                            <span class="truncate">Source: ${escH(cleanSource)}</span>
+                                            <div class="flex items-center gap-2.5 shrink-0">
                                                 <button type="button" onclick="window.sendHubItemToSmartNotes('${escH(it.id)}')" class="text-amber-300 hover:underline font-bold">+ Note</button>
                                                 <button type="button" onclick="navigator.clipboard.writeText(${JSON.stringify(it.title + '\n' + it.content)}); alert('Copied to clipboard!');" class="text-violet-300 hover:underline font-bold">Copy</button>
                                             </div>
@@ -8467,14 +8465,14 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
     window.exportFodderHubMd = function () {
         const items = loadHubItems();
         const md = '# UPSC Essay Fodder Hub (Ifra Shams Ansari AIR 24 Framework)\n\n' +
-            items.map(it => `## [${it.theme}] ${it.title}\n**Section:** ${it.category} | **Source:** ${it.source}\n\n${it.content}\n\n---`).join('\n\n');
+            items.map(it => `## [${it.theme}] ${it.title}\n**Section:** ${it.category} | **Source:** ${String(it.source || '').slice(0, 40)}\n\n${it.content}\n\n---`).join('\n\n');
         const a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }));
         a.download = `UPSC_Essay_Fodder_Hub_${new Date().toISOString().slice(0, 10)}.md`;
         a.click();
     };
 
-    // 3. ESSAY HUB AI EXTRACTOR
+    // 3. ESSAY HUB AI EXTRACTOR (Exact verbatim notes & quotes preservation + clean source label)
     window.processEssayHubUpload = async function () {
         const rawText = (document.getElementById('mains-raw-text')?.value || '').trim();
         const fileInput = document.getElementById('mains-file');
@@ -8493,30 +8491,31 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
             return;
         }
 
+        const cleanFileLabel = fileObj ? fileObj.name.replace(/\.[^.]+$/, '').slice(0, 35) : 'Essay Notes';
         const origBtnHtml = btn.innerHTML;
         btn.disabled = true;
-        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Senior UPSC Evaluator scanning Essay Hub material...';
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Senior UPSC Evaluator extracting exact Essay Fodder...';
 
         try {
             const knownThemes = Array.from(document.querySelectorAll('#fodder-root h3, #fodder-root [class*="font-bold"]'))
                 .map(el => el.textContent.replace(/\d+\s*asked.*/i, '').replace(/^[▼▸►]\s*/, '').trim())
                 .filter(t => t.length > 4 && t.length < 60 && !/Essay Fodder|mentor rules|Fodder Hub|Generate All/i.test(t));
             const themeHint = knownThemes.length
-                ? `Prefer mapping "theme" to one of these existing Essay Themes if relevant: ${Array.from(new Set(knownThemes)).join(', ')}; otherwise create a clean philosophical theme name (e.g. "On Knowledge & Wisdom", "Self, Character & Resilience", "Society, Norms & Progress", "Technology, Ethics & Humanity", "Governance, State & Democracy").`
-                : `Assign a clean UPSC philosophical theme name (e.g. "On Knowledge & Wisdom", "Self, Character & Resilience", "Society, Norms & Progress", "Technology, Ethics & Humanity", "Governance, State & Democracy").`;
+                ? `Map "theme" to the closest existing Essay Theme from: ${Array.from(new Set(knownThemes)).join(', ')}; or use a clear philosophical theme name (e.g. "On Knowledge & Wisdom", "Self, Character & Resilience", "Society, Norms & Progress", "Technology, Ethics & Humanity", "Governance, State & Democracy").`
+                : `Assign a clear UPSC philosophical theme name (e.g. "On Knowledge & Wisdom", "Self, Character & Resilience", "Society, Norms & Progress", "Technology, Ethics & Humanity", "Governance, State & Democracy").`;
 
-            const evaluatorPrompt = `Act as a Senior UPSC Civil Services Essay Evaluator & Mentor who strictly follows Ifra Shams Ansari's (AIR 24, CSE 2025; 140 marks) essay methodology:
-1. STRICT FILTERING: Completely IGNORE and strip out all coaching institute names, watermarks, headers, footers, page numbers, website URLs, phone numbers, instructions, and generic GS data dumps. Extract ONLY high-edge UPSC Essay content.
-2. WHAT TO EXTRACT:
-   - "Introduction Hooks & Anecdotes": Pop-culture/film anecdotes (e.g. Interstellar), historical/nature parables, personal observations, or parallel-world contrasts anchored to essay keywords.
-   - "Thesis (Argument-Example-Resolution)": Crisp philosophical arguments formatted strictly as Argument -> Example -> Resolution (one idea per block, no immature "What/Why/How" subheadings).
-   - "Antithesis Angles": Genuine logical counter-perspectives that challenge the topic with depth (not token neutrality).
-   - "Synthesis & Conclusions": Resolutions that hold tension without being preachy ("can" instead of "should") and circle back to the opening hook.
-   - "Quotes & Poems": Memorable quotes, short poems, song lines, and Socratic thought experiments (e.g. Ship of Theseus) that give an edge.
+            const evaluatorPrompt = `Act as a Senior UPSC Civil Services Essay Evaluator & Mentor using Ifra Shams Ansari's (AIR 24, CSE 2025; 140 marks) framework:
+1. STRICT FILTERING: Completely IGNORE coaching institute names, watermarks, headers, footers, page numbers, URLs, and generic GS data dumps.
+2. FAITHFUL EXTRACTION (NO HALLUCINATION OR GENERIC FILLER): Extract the ACTUAL quotes, poems, anecdotes, examples, and arguments from the provided material accurately. Do NOT invent fake examples or pad with generic filler.
+   - "Introduction Hooks & Anecdotes": Exact anecdotes, stories, film/historical/nature parables from the material.
+   - "Thesis (Argument-Example-Resolution)": Distinct philosophical arguments structured cleanly as Argument, Example, and Resolution.
+   - "Antithesis Angles": Counter-perspectives or limitations that challenge the main premise.
+   - "Synthesis & Conclusions": Balanced resolutions holding tension + concluding takeaways.
+   - "Quotes & Poems": Exact verbatim quotes, poems, aphorisms, and thinker lines from the material (keep quotes word-for-word!).
 3. ${themeHint}
 
 Return ONLY a valid JSON array (no markdown fences) with this exact schema:
-[{"theme":"...","category":"Introduction Hooks & Anecdotes | Thesis (Argument-Example-Resolution) | Antithesis Angles | Synthesis & Conclusions | Quotes & Poems","title":"Short punchy title","content":"Clean formatted content ready for revision","source":"${fileObj ? fileObj.name.replace(/"/g, '') : 'Pasted Essay Material'}"}]`;
+[{"theme":"...","category":"Introduction Hooks & Anecdotes | Thesis (Argument-Example-Resolution) | Antithesis Angles | Synthesis & Conclusions | Quotes & Poems","title":"Short 3-6 word title","content":"Clean, accurate content without repeating the title"}]`;
 
             const batches = [];
             if (fileObj && (fileObj.type === 'application/pdf' || /\.pdf$/i.test(fileObj.name)) && window.pdfjsLib) {
@@ -8575,7 +8574,7 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
                             contents: [{ role: 'user', parts: batches[b].parts }],
-                            generationConfig: { temperature: 0.2, maxOutputTokens: 8192, responseMimeType: 'application/json' }
+                            generationConfig: { temperature: 0.15, maxOutputTokens: 8192, responseMimeType: 'application/json' }
                         })
                     });
                     const data = await res.json();
@@ -8587,7 +8586,7 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
                         body: JSON.stringify({
                             model: 'llama-3.3-70b-versatile',
                             messages: [{ role: 'user', content: batches[b].parts[0].text }],
-                            temperature: 0.2,
+                            temperature: 0.15,
                             max_tokens: 4096
                         })
                     });
@@ -8616,10 +8615,9 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
                 category: String(item.category || 'Thesis (Argument-Example-Resolution)').trim(),
                 title: String(item.title || 'Essay Insight').trim(),
                 content: String(item.content || '').trim(),
-                source: String(item.source || (fileObj ? fileObj.name : 'Uploaded Material')).trim()
-            })).filter(x => x.content.length > 15);
+                source: cleanFileLabel
+            })).filter(x => x.content.length > 12);
 
-            // Save last batch IDs so "Undo Last" and "+ Add Last Batch to Notes" work immediately
             localStorage.setItem(HUB_LAST_BATCH_KEY, JSON.stringify(newEntries.map(x => x.id)));
             saveHubItems([...newEntries, ...existing]);
 
