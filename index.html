@@ -8183,10 +8183,10 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
                 <button type="button" id="btn-open-fodder-hub" class="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold shadow inline-flex items-center gap-1.5 transition">
                     <i class="fa-solid fa-layer-group"></i> Fodder Hub (${loadHubItems().length})
                 </button>
-                <button type="button" id="btn-generate-all-essays" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow inline-flex items-center gap-1.5 transition">
+                <button type="button" id="btn-generate-all-essays" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow inline-flex items-center gap-1.5 transition">
                     <i class="fa-solid fa-wand-magic-sparkles"></i> Generate All
                 </button>
-                <span id="gen-all-status" class="hidden text-[11px] text-amber-300 font-mono bg-black/40 px-2.5 py-1 rounded border border-amber-500/30"></span>
+                <span id="gen-all-status" class="hidden text-[11px] text-emerald-300 font-mono bg-black/50 px-2.5 py-1 rounded border border-emerald-500/40"></span>
             `;
             readyBadge.parentNode.insertBefore(group, readyBadge.nextSibling);
 
@@ -8201,62 +8201,72 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
 
         if (genAllRunning) {
             genAllStopFlag = true;
-            if (btn) btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Stopping after current...';
+            if (btn) btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Stopping...';
             return;
         }
 
-        const fodderRoot = document.getElementById('fodder-root');
-        if (!fodderRoot) return;
+        const root = document.getElementById('fodder-root');
+        if (!root) return;
 
         genAllRunning = true;
         genAllStopFlag = false;
-        if (status) status.classList.remove('hidden');
+        if (status) {
+            status.classList.remove('hidden');
+            status.textContent = 'Scanning themes & essays...';
+        }
 
         let generatedCount = 0;
         const startTime = Date.now();
-        const expandedThemes = new Set();
+        const triedThemes = new Set();
 
-        const getNextPendingGenerateBtn = async () => {
-            const root = document.getElementById('fodder-root');
-            if (!root) return null;
+        const findNextGenerateButton = async () => {
+            const fr = document.getElementById('fodder-root');
+            if (!fr) return null;
 
-            // 1. Check if any already-expanded theme has a visible "Generate arguments" button
-            let visibleBtn = Array.from(root.querySelectorAll('button')).find(b =>
-                /Generate arguments/i.test(b.textContent) && !b.disabled && b.offsetParent !== null
+            // Helper: finds any visible "Generate arguments / Generate" button inside essay cards (ignoring top bar & Fodder Hub drawer)
+            const scanVisibleGenButtons = () => Array.from(fr.querySelectorAll('button')).filter(b => {
+                if (b.disabled || b.offsetParent === null) return false;
+                if (b.closest('#essay-top-action-group') || b.closest('#essay-fodder-hub-drawer')) return false;
+                const txt = b.textContent.trim();
+                return /^Generate\b/i.test(txt) && !/Generate All/i.test(txt);
+            });
+
+            let btns = scanVisibleGenButtons();
+            if (btns.length > 0) return btns[0];
+
+            // Expand collapsed themes one by one until a Generate button appears
+            const themeBars = Array.from(fr.querySelectorAll('div, button, summary')).filter(el => {
+                if (el.closest('#essay-fodder-hub-drawer')) return false;
+                const txt = el.textContent;
+                return /\d+\s*asked/i.test(txt) && /\d+\s*\/\s*\d+\s*model essays/i.test(txt);
+            });
+
+            // Pick innermost header rows
+            const cleanBars = themeBars.filter((el, i, arr) =>
+                !arr.some((o, j) => j !== i && el.contains(o))
             );
-            if (visibleBtn) return visibleBtn;
 
-            // 2. Otherwise find the next collapsed theme row whose count is not full (e.g. 1/7 or 0/9)
-            const rows = Array.from(root.querySelectorAll('div, button, summary')).filter(el =>
-                /\d+\s*asked/i.test(el.textContent) &&
-                /\d+\s*\/\s*\d+\s*model essays/i.test(el.textContent)
-            );
-
-            for (const row of rows) {
-                const ratio = row.textContent.match(/(\d+)\s*\/\s*(\d+)\s*model essays/i);
+            for (const bar of cleanBars) {
+                const ratio = bar.textContent.match(/(\d+)\s*\/\s*(\d+)\s*model essays/i);
                 if (ratio && parseInt(ratio[1], 10) >= parseInt(ratio[2], 10)) continue;
 
-                const tName = (row.textContent.split(/\d+\s*asked/i)[0] || '').replace(/^[▼▸►▶\s]+/, '').trim();
-                if (!tName || expandedThemes.has(tName)) continue;
+                const themeKey = (bar.textContent.split(/\d+\s*asked/i)[0] || '').replace(/^[▼▸►▶\s]+/, '').trim();
+                if (!themeKey || triedThemes.has(themeKey)) continue;
+                triedThemes.add(themeKey);
 
-                expandedThemes.add(tName);
-                const clickTarget = row.querySelector('[onclick], button, summary') || row;
-                try { clickTarget.click(); } catch (_) {}
-                await new Promise(r => setTimeout(r, 400));
+                if (status) status.textContent = `Opening theme: ${themeKey.slice(0, 30)}...`;
+                bar.click();
+                await new Promise(r => setTimeout(r, 450));
 
-                // Re-query fresh DOM after re-render
-                const freshRoot = document.getElementById('fodder-root');
-                visibleBtn = Array.from((freshRoot || root).querySelectorAll('button')).find(b =>
-                    /Generate arguments/i.test(b.textContent) && !b.disabled && b.offsetParent !== null
-                );
-                if (visibleBtn) return visibleBtn;
+                btns = scanVisibleGenButtons();
+                if (btns.length > 0) return btns[0];
             }
             return null;
         };
 
         try {
             while (!genAllStopFlag) {
-                const targetBtn = await getNextPendingGenerateBtn();
+                const targetBtn = await findNextGenerateButton();
                 if (!targetBtn) break;
 
                 generatedCount++;
@@ -8267,23 +8277,23 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
                     btn.innerHTML = `<i class="fa-solid fa-stop"></i> Stop (${generatedCount} done)`;
                 }
                 if (status) {
-                    status.textContent = `Generating model essay #${generatedCount} • ~${avgSec}s/essay`;
+                    status.textContent = `Generating model essay #${generatedCount} (~${avgSec}s/essay)...`;
                 }
 
                 targetBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 targetBtn.click();
 
-                // Wait until generation completes (button text changes to "Read model essay" or disappears on re-render)
+                // Wait until button finishes generating (text changes to "Read model essay" or disappears on re-render)
                 let waited = 0;
                 while (waited < 95000) {
                     await new Promise(r => setTimeout(r, 1500));
                     waited += 1500;
-                    const stillRunning = document.body.contains(targetBtn) &&
-                        (targetBtn.disabled || /generating|writing|working|wait/i.test(targetBtn.textContent));
-                    if (!stillRunning) break;
+                    const stillInDom = document.body.contains(targetBtn);
+                    const txt = stillInDom ? targetBtn.textContent.trim() : '';
+                    const stillBusy = stillInDom && (targetBtn.disabled || /generating|writing|working|wait/i.test(txt));
+                    if (!stillBusy) break;
                 }
 
-                // 6-second cooldown between essays so free API keys don't hit 429 limits
                 if (!genAllStopFlag) {
                     if (status) status.textContent = `Saved #${generatedCount}! Cooling down 6s before next essay...`;
                     await new Promise(r => setTimeout(r, 6000));
@@ -8295,19 +8305,17 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
             genAllStopFlag = false;
 
             if (btn) {
-                btn.className = 'px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow inline-flex items-center gap-1.5 transition';
+                btn.className = 'px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow inline-flex items-center gap-1.5 transition';
                 btn.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i> Generate All';
             }
             if (status) {
                 status.textContent = wasStopped
                     ? `Stopped after ${generatedCount} essay(s). Click Generate All to resume.`
-                    : `Done! Generated ${generatedCount} model essay(s).`;
+                    : (generatedCount === 0 ? 'All essays already generated!' : `Done! Generated ${generatedCount} model essay(s).`);
                 setTimeout(() => status.classList.add('hidden'), 6000);
             }
         }
     }
-
-    // 2. FODDER HUB DRAWER
     function toggleFodderHubDrawer() {
         let drawer = document.getElementById('essay-fodder-hub-drawer');
         if (drawer) {
