@@ -8018,9 +8018,10 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
 
 <script>try{localStorage.removeItem('app_pw_v1');sessionStorage.removeItem('app_unlocked');}catch(e){}</script>
 <script>
-// ===== ESSAY HUB (IFRA SHAMS ANSARI FRAMEWORK) + TOP-BAR "GENERATE ALL" ACROSS ALL THEMES =====
+// ===== ESSAY HUB (IFRA SHAMS ANSARI FRAMEWORK) + TOP-BAR "GENERATE ALL" + LAST BATCH ACTIONS =====
 (function () {
     const HUB_STORE_KEY = 'upsc_essay_hub_fodder_v1';
+    const HUB_LAST_BATCH_KEY = 'upsc_essay_hub_last_batch_ids_v1';
     const escH = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
     const DEFAULT_IFRA_SEED = [
@@ -8080,9 +8081,74 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
 
     function saveHubItems(items) {
         localStorage.setItem(HUB_STORE_KEY, JSON.stringify(items));
+        const btn = document.getElementById('btn-open-fodder-hub');
+        if (btn) btn.innerHTML = `<i class="fa-solid fa-layer-group"></i> Fodder Hub (${items.length})`;
     }
 
-    // Safe navigation helper (avoids private `state` ReferenceError)
+    // Tracks the last uploaded batch of items (auto-detects items added above the 5 seed items if uploaded just before this update)
+    function getLastBatchItems() {
+        const all = loadHubItems();
+        try {
+            const rawIds = localStorage.getItem(HUB_LAST_BATCH_KEY);
+            if (rawIds) {
+                const idSet = new Set(JSON.parse(rawIds));
+                const matched = all.filter(it => idSet.has(it.id));
+                if (matched.length > 0) return matched;
+            }
+        } catch (_) {}
+
+        // Fallback: all non-seed items at the top of the list (e.g., your 103 items uploaded right before)
+        const nonSeed = all.filter(it => !String(it.id).startsWith('ifra_seed_'));
+        if (nonSeed.length > 0) {
+            localStorage.setItem(HUB_LAST_BATCH_KEY, JSON.stringify(nonSeed.map(x => x.id)));
+            return nonSeed;
+        }
+        return [];
+    }
+
+    window.undoLastHubBatch = function () {
+        const lastItems = getLastBatchItems();
+        if (!lastItems.length) {
+            alert('No recent upload batch found to undo.');
+            return;
+        }
+        if (!confirm(`Remove the last uploaded batch of ${lastItems.length} fodder item(s) from Essay Fodder Hub?`)) return;
+
+        const idSet = new Set(lastItems.map(x => x.id));
+        const remaining = loadHubItems().filter(x => !idSet.has(x.id));
+        saveHubItems(remaining);
+        localStorage.removeItem(HUB_LAST_BATCH_KEY);
+        renderFodderHubContent();
+        alert(`Removed ${lastItems.length} item(s) from Fodder Hub.`);
+    };
+
+    window.addLastHubBatchToNotes = function () {
+        const lastItems = getLastBatchItems();
+        if (!lastItems.length) {
+            alert('No recent upload batch found.');
+            return;
+        }
+        if (typeof smartNotes === 'undefined' || !Array.isArray(smartNotes) || smartNotes.length === 0) {
+            alert('Smart Notes not initialized yet. Open Smart Notes tab once and try again.');
+            return;
+        }
+
+        const active = smartNotes.find(n => n.id === activeNoteId) || smartNotes[0];
+        const htmlBlock = `<hr><h2>Essay Fodder Hub — Last Upload (${lastItems.length} Items)</h2>` +
+            lastItems.map(it =>
+                `<div style="border-left:3px solid #8b5cf6;padding-left:10px;margin:10px 0;">` +
+                `<b>[${escH(it.theme)} — ${escH(it.category)}] ${escH(it.title)}</b><br>` +
+                `${escH(it.content).replace(/\n/g, '<br>')}` +
+                `</div>`
+            ).join('');
+
+        active.content += htmlBlock;
+        if (typeof saveNotes === 'function') saveNotes();
+        if (typeof loadActiveNoteIntoEditor === 'function') loadActiveNoteIntoEditor();
+        alert(`Added all ${lastItems.length} items from your last upload into Smart Note: "${active.title}"!`);
+    };
+
+    // Safe navigation helper
     window.openEssayFodderAndHub = function (openDrawer = true) {
         if (typeof switchTab === 'function') switchTab('insights');
         setTimeout(() => {
@@ -8100,7 +8166,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         }, 50);
     };
 
-    // 1. TOP-BAR INJECTOR: Places BOTH "Fodder Hub" and "Generate All" side-by-side next to "2 model essays ready"
+    // 1. TOP-BAR INJECTOR: Places BOTH "Fodder Hub" and "Generate All" side-by-side next to "model essays ready"
     let genAllRunning = false;
     let genAllStopFlag = false;
 
@@ -8278,6 +8344,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         if (!drawer) return;
 
         const items = loadHubItems();
+        const lastBatch = getLastBatchItems();
         const themes = ['ALL', ...Array.from(new Set(items.map(x => x.theme || 'General Philosophical')))];
         const categories = [
             'ALL',
@@ -8314,7 +8381,15 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
                     </h3>
                     <p class="text-[11px] text-slate-400">Curated anecdotes, Argument–Example–Resolution blocks, antithesis angles, synthesis & quotes organized by theme.</p>
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                    ${lastBatch.length > 0 ? `
+                        <button type="button" onclick="window.addLastHubBatchToNotes()" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow flex items-center gap-1.5" title="Save all ${lastBatch.length} items from last upload into Smart Notes">
+                            <i class="fa-solid fa-book-medical"></i> + Add Last Batch to Notes (${lastBatch.length})
+                        </button>
+                        <button type="button" onclick="window.undoLastHubBatch()" class="px-3 py-1.5 rounded-lg bg-rose-700/80 hover:bg-rose-600 text-white text-xs font-bold shadow flex items-center gap-1.5" title="Remove last uploaded batch">
+                            <i class="fa-solid fa-rotate-left"></i> Undo Last (${lastBatch.length})
+                        </button>
+                    ` : ''}
                     <button type="button" onclick="if(typeof switchTab==='function')switchTab('import'); if(typeof setImportMode==='function')setImportMode('mains'); const mp=document.getElementById('mains-paper'); if(mp){mp.value='ESSAY_HUB'; mp.dispatchEvent(new Event('change'));}" class="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold">
                         <i class="fa-solid fa-upload"></i> + Upload Material
                     </button>
@@ -8387,8 +8462,6 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
         const next = loadHubItems().filter(x => x.id !== id);
         saveHubItems(next);
         renderFodderHubContent();
-        const btn = document.getElementById('btn-open-fodder-hub');
-        if (btn) btn.innerHTML = `<i class="fa-solid fa-layer-group"></i> Fodder Hub (${next.length})`;
     };
 
     window.exportFodderHubMd = function () {
@@ -8546,6 +8619,8 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
                 source: String(item.source || (fileObj ? fileObj.name : 'Uploaded Material')).trim()
             })).filter(x => x.content.length > 15);
 
+            // Save last batch IDs so "Undo Last" and "+ Add Last Batch to Notes" work immediately
+            localStorage.setItem(HUB_LAST_BATCH_KEY, JSON.stringify(newEntries.map(x => x.id)));
             saveHubItems([...newEntries, ...existing]);
 
             const previewEl = document.getElementById('mains-preview');
