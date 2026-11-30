@@ -8217,11 +8217,60 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
 
         let generatedCount = 0;
         const startTime = Date.now();
-        const triedThemes = new Set();
+        const themeFailCounts = {};
 
         const findNextGenerateButton = async () => {
             const fr = document.getElementById('fodder-root');
             if (!fr) return null;
+
+            const scanVisibleGenButtons = () => Array.from(fr.querySelectorAll('button')).filter(b => {
+                if (b.disabled || b.offsetParent === null) return false;
+                if (b.closest('#essay-top-action-group') || b.closest('#essay-fodder-hub-drawer')) return false;
+                const txt = b.textContent.trim();
+                return /^Generate\b/i.test(txt) && !/Generate All/i.test(txt);
+            });
+
+            let btns = scanVisibleGenButtons();
+            if (btns.length > 0) return btns[0];
+
+            // Find all theme accordion bars whose count is still incomplete (e.g. 2/7 or 0/9)
+            const themeBars = Array.from(fr.querySelectorAll('div, button, summary')).filter(el => {
+                if (el.closest('#essay-fodder-hub-drawer')) return false;
+                const txt = el.textContent;
+                return /\d+\s*asked/i.test(txt) && /\d+\s*\/\s*\d+\s*model essays/i.test(txt);
+            });
+
+            const cleanBars = themeBars.filter((el, i, arr) =>
+                !arr.some((o, j) => j !== i && el.contains(o))
+            );
+
+            for (const bar of cleanBars) {
+                const ratio = bar.textContent.match(/(\d+)\s*\/\s*(\d+)\s*model essays/i);
+                if (ratio && parseInt(ratio[1], 10) >= parseInt(ratio[2], 10)) continue;
+
+                const themeKey = (bar.textContent.split(/\d+\s*asked/i)[0] || '').replace(/^[▼▸►▶\s]+/, '').trim();
+                if (!themeKey || (themeFailCounts[themeKey] || 0) >= 2) continue;
+
+                if (status) status.textContent = `Opening theme: ${themeKey.slice(0, 30)} (${ratio ? ratio[1] + '/' + ratio[2] : ''})...`;
+
+                // Click both the inner arrow/title and the bar itself so whichever has the listener opens it
+                const innerTarget = bar.querySelector('[onclick], button, summary, span');
+                try { if (innerTarget) innerTarget.click(); } catch (_) {}
+                await new Promise(r => setTimeout(r, 250));
+
+                btns = scanVisibleGenButtons();
+                if (btns.length > 0) return btns[0];
+
+                try { bar.click(); } catch (_) {}
+                await new Promise(r => setTimeout(r, 350));
+
+                btns = scanVisibleGenButtons();
+                if (btns.length > 0) return btns[0];
+
+                themeFailCounts[themeKey] = (themeFailCounts[themeKey] || 0) + 1;
+            }
+            return null;
+        };
 
             // Helper: finds any visible "Generate arguments / Generate" button inside essay cards (ignoring top bar & Fodder Hub drawer)
             const scanVisibleGenButtons = () => Array.from(fr.querySelectorAll('button')).filter(b => {
