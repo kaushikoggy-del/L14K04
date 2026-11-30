@@ -6936,7 +6936,7 @@ Return ONLY a JSON array with ONE object:
                 ui.step = `Step ${i + 1} of ${STAGES.length}: ${st.name}...`; redraw();
                 await stage(r, st.k); r.ts = Date.now(); await putRec(r); redraw();
             }
-            r.done = true; r.ts = Date.now(); await putRec(r); ui.view = item.id;
+            r.done = true; r.ts = Date.now(); await putRec(r); ui.reader = item.id;
         } catch (e) {
             await putRec(r);
             ui.err = String(e && e.message || e);
@@ -7013,19 +7013,18 @@ Return ONLY a JSON array with ONE object:
     const fname = r => 'Essay_' + norm(r.text).slice(0, 40).replace(/\s+/g, '_') + '.md';
 
     function itemRow(it) {
-        const st = statusOf(it.id), r = fod[it.id], busy = ui.busy === it.id, open = ui.view === it.id;
+        const st = statusOf(it.id), r = fod[it.id], busy = ui.busy === it.id, open = false;
         const badge = st === 'done' ? '<span class="text-[10px] px-1.5 py-0.5 rounded border border-emerald-500/50 text-emerald-300">Model essay ready</span>' : st === 'partial' ? '<span class="text-[10px] px-1.5 py-0.5 rounded border border-amber-500/50 text-amber-300">Half written</span>' : '';
         const src = it.source === 'pyq' ? `<span class="text-gray-500">${it.year}${it.section ? ' Sec ' + esc(it.section) : ''}</span>` : it.source === 'sg' ? '<span class="px-1.5 py-0.5 rounded border border-sky-500/40 text-sky-300 text-[10px]">Angle to prepare</span>' : '<span class="px-1.5 py-0.5 rounded border border-fuchsia-500/40 text-fuchsia-300 text-[10px]">My topic</span>';
         const kind = it.kind === 'topical' ? '<span class="text-[10px] px-1.5 py-0.5 rounded border border-rose-500/40 text-rose-300">Topical</span>' : '<span class="text-[10px] px-1.5 py-0.5 rounded border border-sky-500/40 text-sky-300">Abstract</span>';
         let h = `<div class="rounded-lg border ${open ? 'border-violet-500/60' : 'border-gray-700/60'} bg-black/20 p-3 space-y-2"><div class="flex flex-wrap items-start gap-2"><div class="flex-1 min-w-[16rem]"><div class="flex flex-wrap items-center gap-1.5 text-[11px]">${src} ${kind} ${badge}${it.dim ? `<span class="text-gray-500">Angle: ${esc(it.dim)}</span>` : ''}</div><div class="text-sm text-gray-100 pt-1">${esc(it.text)}</div></div><div class="flex flex-wrap gap-2 items-center">`;
         if (busy) h += `<button type="button" data-fd="stop" class="px-3 py-1.5 bg-red-600 text-white rounded-lg text-xs font-bold">Stop</button>`;
-        else if (st === 'done') h += `<button type="button" data-fd="view" data-id="${esc(it.id)}" class="px-3 py-1.5 ${open ? 'bg-slate-600' : 'bg-violet-600 hover:bg-violet-500'} text-white rounded-lg text-xs font-bold">${open ? 'Hide essay' : 'Read model essay'}</button>`;
+        else if (st === 'done') h += `<button type="button" data-fd="read" data-id="${esc(it.id)}" class="px-3 py-1.5 bg-violet-600 hover:bg-violet-500 text-white rounded-lg text-xs font-bold"><i class="fa-solid fa-book-open-reader"></i> Read model essay</button>`;
         else h += `<button type="button" data-fd="gen" data-id="${esc(it.id)}" class="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold" ${ui.busy ? 'disabled' : ''}><i class="fa-solid fa-wand-magic-sparkles"></i> ${st === 'partial' ? 'Continue' : 'Generate arguments'}</button>`;
         if (r && !busy && st !== 'none') h += `<button type="button" data-fd="del" data-id="${esc(it.id)}" class="text-[11px] text-red-300 hover:underline">${it.source === 'custom' ? 'Delete' : 'Clear'}</button>`;
         h += '</div></div>';
         h += `<details class="text-[11px]" ${r && r.mine ? 'open' : ''}><summary class="cursor-pointer text-fuchsia-300 hover:underline">My recent news / examples for this essay (optional)${r && r.mine ? ' - added' : ''}</summary><textarea data-fd-mine="${esc(it.id)}" rows="3" ${busy ? 'disabled' : ''} placeholder="Write 1-3 famous, formal recent events you remember, in your own words with the year. Example: In 2026 ... (what happened). The essay will use them exactly as written." class="w-full mt-1 bg-black/30 border border-gray-600 rounded p-2 text-xs text-gray-100">${esc(r && r.mine || '')}</textarea><div class="text-gray-500">Saved when you click outside the box. Used the next time you generate (or write the essay again).</div></details>`;
         if (busy) h += `<div class="text-[11px] text-violet-300"><i class="fa-solid fa-spinner fa-spin"></i> ${esc(ui.step)} <span class="text-gray-500">(each step is a separate AI call; a full essay takes a few minutes)</span></div>`;
-        if (open && st === 'done') h += `<div class="space-y-3 pt-2"><div class="flex flex-wrap gap-3 text-[11px] items-center"><button type="button" data-fd="copy" data-id="${esc(it.id)}" class="text-sky-300 hover:underline"><i class="fa-solid fa-copy"></i> Copy essay</button><button type="button" data-fd="dl" data-id="${esc(it.id)}" class="text-sky-300 hover:underline"><i class="fa-solid fa-download"></i> Download (.md)</button><button type="button" data-fd="redo" data-id="${esc(it.id)}" data-st="plan" class="text-amber-300 hover:underline" ${ui.busy ? 'disabled' : ''}><i class="fa-solid fa-rotate"></i> Write the whole essay again</button><label class="flex items-center gap-1 text-gray-300 cursor-pointer ml-auto"><input type="checkbox" data-fd="hl" ${ui.hl ? 'checked' : ''}> Highlight keywords</label></div>${essayBody(r)}</div>`;
         return h + '</div>';
     }
     function draw() {
@@ -7058,7 +7057,17 @@ Return ONLY a JSON array with ONE object:
         const q = root.querySelector('#fd-q'); if (q) { q.oninput = () => { ui.q = q.value; clearTimeout(ui._t); ui._t = setTimeout(() => { draw(); const n = root.querySelector('#fd-q'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 350); }; }
         const k = root.querySelector('#fd-kind'); if (k) k.onchange = () => { ui.kind = k.value; draw(); };
     }
-    const redraw = () => { try { draw(); } catch (e) { console.warn('[fodder]', e); } };
+    function renderReader() {
+        let el = document.getElementById('fd-reader');
+        const r = ui.reader && fod[ui.reader];
+        if (!r || !r.done) { if (el) el.remove(); return; }
+        if (!el) { el = document.createElement('div'); el.id = 'fd-reader'; el.style.cssText = 'position:fixed;inset:0;z-index:9000;background:rgba(5,8,18,.97);overflow:auto;'; el.onclick = onClick; document.body.appendChild(el); }
+        const keep = el.scrollTop; let body;
+        try { body = essayBody(r); } catch (e) { console.warn('[fodder]', e); body = `<div class="text-sm text-red-300">This essay could not be displayed (${esc(e.message)}). Press "Write the whole essay again".</div>`; }
+        el.innerHTML = `<div class="max-w-4xl mx-auto p-4 space-y-3"><div class="sticky top-0 z-10 flex flex-wrap items-center gap-3 bg-[#0b1020] border border-gray-700 rounded-xl p-3 text-xs"><button type="button" data-fd="closeread" class="px-3 py-1.5 bg-slate-600 hover:bg-slate-500 text-white rounded-lg font-bold"><i class="fa-solid fa-arrow-left"></i> Back</button><div class="text-gray-100 font-bold flex-1 min-w-[12rem]">${esc(r.text)}</div><button type="button" data-fd="copy" data-id="${esc(r.id)}" class="text-sky-300 hover:underline"><i class="fa-solid fa-copy"></i> Copy</button><button type="button" data-fd="dl" data-id="${esc(r.id)}" class="text-sky-300 hover:underline"><i class="fa-solid fa-download"></i> Download</button><button type="button" data-fd="redo" data-id="${esc(r.id)}" data-st="plan" class="text-amber-300 hover:underline" ${ui.busy ? 'disabled' : ''}><i class="fa-solid fa-rotate"></i> Write again</button><label class="flex items-center gap-1 text-gray-300 cursor-pointer"><input type="checkbox" data-fd="hl" ${ui.hl ? 'checked' : ''}> Highlight keywords</label></div>${ui.busy === r.id ? `<div class="text-xs text-violet-300"><i class="fa-solid fa-spinner fa-spin"></i> ${esc(ui.step)}</div>` : ''}${body}<div class="text-center pt-2"><button type="button" data-fd="closeread" class="px-4 py-2 bg-slate-600 hover:bg-slate-500 text-white rounded-lg text-xs font-bold">Close</button></div></div>`;
+        el.scrollTop = keep;
+    }
+    const redraw = () => { try { draw(); } catch (e) { console.warn('[fodder]', e); } try { renderReader(); } catch (e) { console.warn('[fodder]', e); } };
     function onClick(e) {
         const b = e.target.closest('[data-fd]'); if (!b) return;
         const a = b.dataset.fd, id = b.dataset.id;
@@ -7067,12 +7076,13 @@ Return ONLY a JSON array with ONE object:
         else if (a === 'gen') { const it = item(); if (it) generate(it); }
         else if (a === 'redo') { const r = fod[id], it = item(); if (r && it) { const st = b.dataset.st; const go = () => generate(it, st); if (st === 'plan') pop({ title: 'Write the whole essay again?', type: 'warn', html: '<div class="text-sm">The current model essay of this topic will be replaced.</div><div class="flex gap-2 pt-2"><button type="button" id="fd-yes" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold">Write again</button><button type="button" id="fd-no" class="px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-bold">Cancel</button></div>', onOpen: (box, close) => { box.querySelector('#fd-no').onclick = close; box.querySelector('#fd-yes').onclick = () => { close(); go(); }; } }); else go(); } }
         else if (a === 'stop') { ui.stop = true; ui.step = 'Stopping after this step...'; draw(); }
-        else if (a === 'view') { ui.view = ui.view === id ? null : id; draw(); }
-        else if (a === 'del') { const r = fod[id]; if (!r) return; pop({ title: 'Delete this model essay?', type: 'warn', html: `<div class="text-sm">${esc(r.text.slice(0, 140))}</div><div class="flex gap-2 pt-2"><button type="button" id="fd-yes" class="px-3 py-1.5 bg-red-600 text-white rounded-lg text-xs font-bold">Delete</button><button type="button" id="fd-no" class="px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-bold">Cancel</button></div>`, onOpen: (box, close) => { box.querySelector('#fd-no').onclick = close; box.querySelector('#fd-yes').onclick = async () => { await delRec(id); delete fod[id]; if (ui.view === id) ui.view = null; close(); draw(); }; } }); }
+        else if (a === 'read') { ui.reader = id; const el = document.getElementById('fd-reader'); if (el) el.remove(); renderReader(); const n = document.getElementById('fd-reader'); if (n) n.scrollTop = 0; }
+        else if (a === 'closeread') { ui.reader = null; renderReader(); }
+        else if (a === 'del') { const r = fod[id]; if (!r) return; pop({ title: 'Delete this model essay?', type: 'warn', html: `<div class="text-sm">${esc(r.text.slice(0, 140))}</div><div class="flex gap-2 pt-2"><button type="button" id="fd-yes" class="px-3 py-1.5 bg-red-600 text-white rounded-lg text-xs font-bold">Delete</button><button type="button" id="fd-no" class="px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-bold">Cancel</button></div>`, onOpen: (box, close) => { box.querySelector('#fd-no').onclick = close; box.querySelector('#fd-yes').onclick = async () => { await delRec(id); delete fod[id]; if (ui.reader === id) ui.reader = null; close(); redraw(); }; } }); }
         else if (a === 'copy') { const r = fod[id]; if (r) { const t = toMd(r); const ok = () => pop({ title: 'Copied', type: 'ok', html: '<div>The model essay is copied.</div>' }); try { navigator.clipboard.writeText(t).then(ok, () => download(fname(r), t)); } catch (x) { download(fname(r), t); } } }
         else if (a === 'dl') { const r = fod[id]; if (r) download(fname(r), toMd(r)); }
         else if (a === 'dlall') { const l = Object.values(fod).filter(r => r.done).sort((x, y) => themes().indexOf(x.theme) - themes().indexOf(y.theme)); download('Essay_model_essays_all.md', l.map(r => `\n\n---\n\n# THEME: ${r.theme}\n\n` + toMd(r)).join('')); }
-        else if (a === 'hl') { ui.hl = !!b.checked; draw(); }
+        else if (a === 'hl') { ui.hl = !!b.checked; redraw(); }
         else if (a === 'add') {
             const th = b.dataset.theme, inp = root.querySelector(`[data-fd-add="${CSS.escape(th)}"]`), text = inp ? inp.value.trim() : '';
             if (text.length < 6) { pop({ title: 'Topic is too short', type: 'info', html: '<div class="text-sm">Type the essay topic or quote in full.</div>' }); return; }
@@ -7082,6 +7092,7 @@ Return ONLY a JSON array with ONE object:
         }
     }
     window.fodderRender = function (el) {
+        const old = document.getElementById('fd-reader'); if (old) old.remove(); ui.reader = null;
         root = el; el.onclick = onClick;
         el.onchange = e => { const t = e.target; if (t && t.dataset && t.dataset.fdMine) { const id = t.dataset.fdMine, it = (() => { for (const th of themes()) { const f = itemsFor(th).find(x => x.id === id); if (f) return f; } return null; })(); if (!it) return; const r = ensureRec(it); r.mine = t.value.trim(); putRec(r); } };
         const go = () => { if (api() && api().isLoaded && !api().isLoaded()) { el.innerHTML = '<div class="bg-card p-6 rounded-xl border border-gray-700/60 text-xs text-gray-300">Loading your Mains questions...</div>'; setTimeout(() => { if (root === el) go(); }, 800); return; } draw(); };
