@@ -6798,6 +6798,7 @@ EXAMPLES
         const p = r.plan;
         return `TOPIC: "${r.text}"\nTHEME: ${r.theme}${r.dim ? '\nANGLE: ' + r.dim : ''}\nKEYWORDS (reassert them; use synonyms): ${p.keywords.map(k => k.word + (k.synonyms.length ? ' (= ' + k.synonyms.join(', ') + ')' : '')).join('; ')}\nWhat the topic is really asking: ${p.reading}\nANECDOTE / HOOK chosen for the introduction (reuse it in the conclusion): ${p.hook.idea}\nPLAN OF THE ESSAY:\n- Thesis arguments: ${p.thesis.map((t, i) => (i + 1) + '. ' + t.label + ': ' + t.claim).join(' | ')}\n- Challenge inside the thesis: ${p.challenge.obstacle} -> Solution: ${p.challenge.solution}\n- Antithesis: ${p.antithesis.claim}${p.antithesis.angles.length ? ' (angles: ' + p.antithesis.angles.join('; ') + ')' : ''}\n- Synthesis tension to hold: ${p.synthesis.tension}`;
     };
+    const MINE = r => r.mine && r.mine.trim() ? `\nTHE ASPIRANT'S OWN RECENT NEWS / EXAMPLES (facts supplied by the aspirant: treat them as TRUE and use each one in the most suitable argument - thesis, challenge or antithesis - with confidence "sure" and category "recent news" where it is news; do not add any detail beyond what is written here, and do not change it):\n${r.mine.trim().slice(0, 1500)}` : '';
     const AVOID = r => { const u = usedElsewhere(r.id); return u.length ? `\nEXAMPLES / HOOKS ALREADY USED in the aspirant's other model essays - do NOT reuse these: ${u.join(' | ')}` : ''; };
     const exOf = e => ({ text: str(e && e.text), category: str(e && e.category), confidence: e && e.confidence === 'sure' ? 'sure' : 'verify' });
     const paraOf = (o, label) => ({ label: str(o.label || label), subheading: str(o.subheading), argument: str(o.argument), example: exOf(o.example), resolution: str(o.resolution), paragraph: str(o.paragraph) });
@@ -6821,7 +6822,7 @@ EXAMPLES
 STEP 1 - PLAN. TOPIC: "${r.text}"
 THEME: ${r.theme}${r.dim ? '\nANGLE: ' + r.dim : ''}${r.hook ? '\nA useful example the aspirant may use: ' + r.hook : ''}
 Other past essays of the same theme (find overlapping arguments the aspirant can reuse):
-${rel.length ? rel.join('\n') : '(none)'}${AVOID(r)}
+${rel.length ? rel.join('\n') : '(none)'}${MINE(r)}${AVOID(r)}
 
 Brainstorm like a topper and then plan. Return ONLY a JSON array with ONE object:
 [{"keywords":[{"word":"keyword of the topic","synonyms":["synonym or related idea"]}],"reading":"2 sentences: what the topic is really asking and the stand the essay will take (not a dictionary definition)",
@@ -6852,7 +6853,7 @@ Rules: give 6 or 7 thesis arguments, each of a DIFFERENT dimension. The "pages" 
             if (!plan.keywords.length || plan.thesis.length < 3 || !plan.hook.idea || !plan.antithesis.claim) throw new Error('The plan came back incomplete. Try again.');
             r.plan = plan; return;
         }
-        const C = ctx(r) + AVOID(r);
+        const C = ctx(r) + MINE(r) + AVOID(r);
         if (k === 'intro') {
             const o = await one(`${MENTOR}
 
@@ -6922,9 +6923,10 @@ Return ONLY a JSON array with ONE object:
             return;
         }
     }
+    const ensureRec = item => fod[item.id] || (fod[item.id] = { id: item.id, theme: item.theme, text: item.topic && item.source === 'sg' ? item.topic : item.text, dim: item.dim, kind: item.kind, source: item.source, year: item.year, hook: item.hook || '', mine: '', thesis: [], cs: [], anti: [], repo: [], ts: Date.now() });
     async function generate(item, fromStage) {
         if (ui.busy) return;
-        const r = fod[item.id] || (fod[item.id] = { id: item.id, theme: item.theme, text: item.topic && item.source === 'sg' ? item.topic : item.text, dim: item.dim, kind: item.kind, source: item.source, year: item.year, hook: item.hook || '', thesis: [], cs: [], anti: [], repo: [], ts: Date.now() });
+        const r = ensureRec(item);
         if (fromStage) clearFrom(r, fromStage);
         ui.busy = item.id; ui.stop = false; ui.err = ''; redraw();
         try {
@@ -7021,6 +7023,7 @@ Return ONLY a JSON array with ONE object:
         else h += `<button type="button" data-fd="gen" data-id="${esc(it.id)}" class="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold" ${ui.busy ? 'disabled' : ''}><i class="fa-solid fa-wand-magic-sparkles"></i> ${st === 'partial' ? 'Continue' : 'Generate arguments'}</button>`;
         if (r && !busy && st !== 'none') h += `<button type="button" data-fd="del" data-id="${esc(it.id)}" class="text-[11px] text-red-300 hover:underline">${it.source === 'custom' ? 'Delete' : 'Clear'}</button>`;
         h += '</div></div>';
+        h += `<details class="text-[11px]" ${r && r.mine ? 'open' : ''}><summary class="cursor-pointer text-fuchsia-300 hover:underline">My recent news / examples for this essay (optional)${r && r.mine ? ' - added' : ''}</summary><textarea data-fd-mine="${esc(it.id)}" rows="3" ${busy ? 'disabled' : ''} placeholder="Write 1-3 famous, formal recent events you remember, in your own words with the year. Example: In 2026 ... (what happened). The essay will use them exactly as written." class="w-full mt-1 bg-black/30 border border-gray-600 rounded p-2 text-xs text-gray-100">${esc(r && r.mine || '')}</textarea><div class="text-gray-500">Saved when you click outside the box. Used the next time you generate (or write the essay again).</div></details>`;
         if (busy) h += `<div class="text-[11px] text-violet-300"><i class="fa-solid fa-spinner fa-spin"></i> ${esc(ui.step)} <span class="text-gray-500">(each step is a separate AI call; a full essay takes a few minutes)</span></div>`;
         if (open && st === 'done') h += `<div class="space-y-3 pt-2"><div class="flex flex-wrap gap-3 text-[11px] items-center"><button type="button" data-fd="copy" data-id="${esc(it.id)}" class="text-sky-300 hover:underline"><i class="fa-solid fa-copy"></i> Copy essay</button><button type="button" data-fd="dl" data-id="${esc(it.id)}" class="text-sky-300 hover:underline"><i class="fa-solid fa-download"></i> Download (.md)</button><button type="button" data-fd="redo" data-id="${esc(it.id)}" data-st="plan" class="text-amber-300 hover:underline" ${ui.busy ? 'disabled' : ''}><i class="fa-solid fa-rotate"></i> Write the whole essay again</button><label class="flex items-center gap-1 text-gray-300 cursor-pointer ml-auto"><input type="checkbox" data-fd="hl" ${ui.hl ? 'checked' : ''}> Highlight keywords</label></div>${essayBody(r)}</div>`;
         return h + '</div>';
@@ -7080,6 +7083,7 @@ Return ONLY a JSON array with ONE object:
     }
     window.fodderRender = function (el) {
         root = el; el.onclick = onClick;
+        el.onchange = e => { const t = e.target; if (t && t.dataset && t.dataset.fdMine) { const id = t.dataset.fdMine, it = (() => { for (const th of themes()) { const f = itemsFor(th).find(x => x.id === id); if (f) return f; } return null; })(); if (!it) return; const r = ensureRec(it); r.mine = t.value.trim(); putRec(r); } };
         const go = () => { if (api() && api().isLoaded && !api().isLoaded()) { el.innerHTML = '<div class="bg-card p-6 rounded-xl border border-gray-700/60 text-xs text-gray-300">Loading your Mains questions...</div>'; setTimeout(() => { if (root === el) go(); }, 800); return; } draw(); };
         if (!loaded) { el.innerHTML = '<div class="bg-card p-6 rounded-xl border border-gray-700/60 text-xs text-gray-300">Loading...</div>'; load().then(go); } else go();
     };
