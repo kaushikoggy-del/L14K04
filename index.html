@@ -8072,7 +8072,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
             const raw = localStorage.getItem(HUB_STORE_KEY);
             if (raw) {
                 const parsed = JSON.parse(raw);
-                if (Array.isArray(parsed) && parsed.length) return parsed;
+                if (Array.isArray(parsed)) return parsed;
             }
         } catch (e) {}
         localStorage.setItem(HUB_STORE_KEY, JSON.stringify(DEFAULT_IFRA_SEED));
