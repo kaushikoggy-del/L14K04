@@ -8214,72 +8214,79 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
 
         let generatedCount = 0;
         const startTime = Date.now();
+        const expandedThemes = new Set();
+
+        const getNextPendingGenerateBtn = async () => {
+            const root = document.getElementById('fodder-root');
+            if (!root) return null;
+
+            // 1. Check if any already-expanded theme has a visible "Generate arguments" button
+            let visibleBtn = Array.from(root.querySelectorAll('button')).find(b =>
+                /Generate arguments/i.test(b.textContent) && !b.disabled && b.offsetParent !== null
+            );
+            if (visibleBtn) return visibleBtn;
+
+            // 2. Otherwise find the next collapsed theme row whose count is not full (e.g. 1/7 or 0/9)
+            const rows = Array.from(root.querySelectorAll('div, button, summary')).filter(el =>
+                /\d+\s*asked/i.test(el.textContent) &&
+                /\d+\s*\/\s*\d+\s*model essays/i.test(el.textContent)
+            );
+
+            for (const row of rows) {
+                const ratio = row.textContent.match(/(\d+)\s*\/\s*(\d+)\s*model essays/i);
+                if (ratio && parseInt(ratio[1], 10) >= parseInt(ratio[2], 10)) continue;
+
+                const tName = (row.textContent.split(/\d+\s*asked/i)[0] || '').replace(/^[▼▸►▶\s]+/, '').trim();
+                if (!tName || expandedThemes.has(tName)) continue;
+
+                expandedThemes.add(tName);
+                const clickTarget = row.querySelector('[onclick], button, summary') || row;
+                try { clickTarget.click(); } catch (_) {}
+                await new Promise(r => setTimeout(r, 400));
+
+                // Re-query fresh DOM after re-render
+                const freshRoot = document.getElementById('fodder-root');
+                visibleBtn = Array.from((freshRoot || root).querySelectorAll('button')).find(b =>
+                    /Generate arguments/i.test(b.textContent) && !b.disabled && b.offsetParent !== null
+                );
+                if (visibleBtn) return visibleBtn;
+            }
+            return null;
+        };
 
         try {
-            const themeHeaders = Array.from(fodderRoot.querySelectorAll('div, button, summary')).filter(el =>
-                /\d+\s*asked/i.test(el.textContent) &&
-                /\d+\s*\/\s*\d+\s*model essays/i.test(el.textContent) &&
-                el.querySelectorAll('div').length <= 6
-            );
+            while (!genAllStopFlag) {
+                const targetBtn = await getNextPendingGenerateBtn();
+                if (!targetBtn) break;
 
-            const themeCards = themeHeaders.filter((el, idx, arr) =>
-                !arr.some((other, oIdx) => oIdx !== idx && other.contains(el) && other.textContent.length < el.textContent.length)
-            );
+                generatedCount++;
+                const avgSec = generatedCount > 1 ? Math.round((Date.now() - startTime) / 1000 / (generatedCount - 1)) : 12;
 
-            for (let tIdx = 0; tIdx < themeCards.length; tIdx++) {
-                if (genAllStopFlag) break;
-                const card = themeCards[tIdx];
-
-                const ratioMatch = card.textContent.match(/(\d+)\s*\/\s*(\d+)\s*model essays/i);
-                if (ratioMatch && parseInt(ratioMatch[1], 10) >= parseInt(ratioMatch[2], 10)) {
-                    continue;
+                if (btn) {
+                    btn.className = 'px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow inline-flex items-center gap-1.5 transition';
+                    btn.innerHTML = `<i class="fa-solid fa-stop"></i> Stop (${generatedCount} done)`;
+                }
+                if (status) {
+                    status.textContent = `Generating model essay #${generatedCount} • ~${avgSec}s/essay`;
                 }
 
-                const themeTitle = (card.textContent.split(/\d+\s*asked/i)[0] || `Theme ${tIdx + 1}`)
-                    .replace(/^[▼▸►▶\s]+/, '').trim();
+                targetBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                targetBtn.click();
 
-                let genBtns = Array.from(card.querySelectorAll('button')).filter(b => /Generate arguments/i.test(b.textContent));
-                if (genBtns.length === 0) {
-                    const clickable = card.querySelector('[onclick], button, summary') || card.firstElementChild || card;
-                    try { clickable.click(); } catch (_) {}
-                    await new Promise(r => setTimeout(r, 350));
-                    genBtns = Array.from(card.querySelectorAll('button')).filter(b => /Generate arguments/i.test(b.textContent));
+                // Wait until generation completes (button text changes to "Read model essay" or disappears on re-render)
+                let waited = 0;
+                while (waited < 95000) {
+                    await new Promise(r => setTimeout(r, 1500));
+                    waited += 1500;
+                    const stillRunning = document.body.contains(targetBtn) &&
+                        (targetBtn.disabled || /generating|writing|working|wait/i.test(targetBtn.textContent));
+                    if (!stillRunning) break;
                 }
 
-                for (let bIdx = 0; bIdx < genBtns.length; bIdx++) {
-                    if (genAllStopFlag) break;
-                    const targetBtn = genBtns[bIdx];
-                    if (!document.body.contains(targetBtn) || targetBtn.disabled || !/Generate arguments/i.test(targetBtn.textContent)) {
-                        continue;
-                    }
-
-                    generatedCount++;
-                    const avgSec = generatedCount > 1 ? Math.round((Date.now() - startTime) / 1000 / (generatedCount - 1)) : 12;
-
-                    if (btn) {
-                        btn.className = 'px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow inline-flex items-center gap-1.5 transition';
-                        btn.innerHTML = `<i class="fa-solid fa-stop"></i> Stop (${generatedCount} done)`;
-                    }
-                    if (status) {
-                        status.textContent = `Theme ${tIdx + 1}/${themeCards.length}: "${themeTitle.slice(0, 26)}..." (${bIdx + 1}/${genBtns.length}) • ~${avgSec}s/essay`;
-                    }
-
-                    targetBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    targetBtn.click();
-
-                    let waited = 0;
-                    while (waited < 95000) {
-                        await new Promise(r => setTimeout(r, 1500));
-                        waited += 1500;
-                        const stillBusy = document.body.contains(targetBtn) &&
-                            (targetBtn.disabled || /generating|writing|working|wait/i.test(targetBtn.textContent));
-                        if (!stillBusy) break;
-                    }
-
-                    if (!genAllStopFlag) {
-                        if (status) status.textContent = `Saved! Cooling down 6s before next essay (${generatedCount} done)...`;
-                        await new Promise(r => setTimeout(r, 6000));
-                    }
+                // 6-second cooldown between essays so free API keys don't hit 429 limits
+                if (!genAllStopFlag) {
+                    if (status) status.textContent = `Saved #${generatedCount}! Cooling down 6s before next essay...`;
+                    await new Promise(r => setTimeout(r, 6000));
                 }
             }
         } finally {
@@ -8293,7 +8300,7 @@ Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelim
             }
             if (status) {
                 status.textContent = wasStopped
-                    ? `Paused after ${generatedCount} essay(s). Click Generate All to resume.`
+                    ? `Stopped after ${generatedCount} essay(s). Click Generate All to resume.`
                     : `Done! Generated ${generatedCount} model essay(s).`;
                 setTimeout(() => status.classList.add('hidden'), 6000);
             }
