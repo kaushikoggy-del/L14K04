@@ -8821,18 +8821,43 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
             if (expEl) expEl.disabled = isHub;
         }
     });
-// 4. MULTI-CLICK SEQUENTIAL QUEUE FOR INDIVIDUAL "Generate arguments" BUTTONS
+// 4. MULTI-CLICK SEQUENTIAL QUEUE (Supports 6-step full essay generation without premature timeout)
     const manualEssayQueue = [];
     let manualQueueBusy = false;
 
+    function getEssayCardFromBtn(btn) {
+        let el = btn.parentElement;
+        while (el && el.id !== 'fodder-root') {
+            if (el.querySelector('button') && /\b(19|20)\d\d\b|Abstract|Philosophical|GS-like|Angle:/i.test(el.textContent)) {
+                return el;
+            }
+            el = el.parentElement;
+        }
+        return btn.parentElement?.parentElement || null;
+    }
+
     function getEssayTopicFromBtn(btn) {
-        const card = btn.closest('div.rounded-xl, div.rounded-lg, div.border') || btn.parentElement?.parentElement;
+        const card = getEssayCardFromBtn(btn);
         if (!card) return '';
-        const textLines = card.innerText.split('\n').map(s => s.trim()).filter(Boolean);
-        return textLines.find(l =>
-            l.length > 8 &&
-            !/^(20\d\d|19\d\d|Abstract|Philosophical|GS-like|Model essay ready|Angle:|Generate|Read model|Clear|Queued|My recent news)/i.test(l)
-        ) || textLines[0] || '';
+        const lines = card.innerText.split('\n').map(s => s.trim()).filter(Boolean);
+        return lines.find(l =>
+            l.length > 6 &&
+            !/^(20\d\d|19\d\d|Abstract|Philosophical|GS-like|Model essay ready|Angle:|Generate|Read model|Clear|Stop|Queued|Step \d+ of \d+|My recent news)/i.test(l)
+        ) || lines[0] || '';
+    }
+
+    function isAnyEssayCurrentlyGenerating() {
+        const fr = document.getElementById('fodder-root');
+        if (!fr) return false;
+        // Check if any card currently shows a "Stop" button or "Step X of 6" progress line
+        const hasStopBtn = Array.from(fr.querySelectorAll('button')).some(b =>
+            !b.closest('#essay-top-action-group') &&
+            !b.closest('#essay-fodder-hub-drawer') &&
+            b.offsetParent !== null &&
+            /^Stop$/i.test(b.textContent.trim())
+        );
+        if (hasStopBtn) return true;
+        return /Step \d+ of \d+:/i.test(fr.innerText);
     }
 
     function syncManualQueueBadges() {
@@ -8846,10 +8871,12 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
             const qIdx = manualEssayQueue.indexOf(topic);
             if (qIdx !== -1) {
                 b.innerHTML = `<i class="fa-solid fa-clock"></i> Queued (#${qIdx + 1})`;
-                b.style.backgroundColor = '#7c3aed';
+                b.style.setProperty('background-color', '#7c3aed', 'important');
+                b.style.setProperty('color', '#ffffff', 'important');
             } else if (/^Queued/i.test(txt)) {
                 b.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i> Generate arguments';
-                b.style.backgroundColor = '';
+                b.style.removeProperty('background-color');
+                b.style.removeProperty('color');
             }
         });
     }
@@ -8860,38 +8887,53 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
 
         try {
             while (manualEssayQueue.length > 0) {
-                const nextTopic = manualEssayQueue[0];
+                // Wait if an essay is currently running its 6 steps (up to 8 minutes per essay)
+                let waitCurrent = 0;
+                while (isAnyEssayCurrentlyGenerating() && waitCurrent < 480000) {
+                    await new Promise(r => setTimeout(r, 2000));
+                    waitCurrent += 2000;
+                    syncManualQueueBadges();
+                }
+
+                // Cooldown 5s after previous essay finishes so API rate limit resets
+                if (waitCurrent > 0) {
+                    await new Promise(r => setTimeout(r, 5000));
+                }
+
+                if (manualEssayQueue.length === 0) break;
+
+                const nextTopic = manualEssayQueue.shift();
+                syncManualQueueBadges();
+
                 const fr = document.getElementById('fodder-root');
                 if (!fr) break;
 
                 const targetBtn = Array.from(fr.querySelectorAll('button')).find(b =>
                     !b.closest('#essay-top-action-group') &&
-                    /^(Generate arguments|Queued \(#1\))$/i.test(b.textContent.trim()) &&
+                    !b.closest('#essay-fodder-hub-drawer') &&
+                    /^(Generate arguments|Queued \(#\d+\))$/i.test(b.textContent.trim()) &&
                     getEssayTopicFromBtn(b) === nextTopic
                 );
 
-                // Remove from waiting list now that it is actively starting
-                manualEssayQueue.shift();
-                syncManualQueueBadges();
-
                 if (!targetBtn) continue;
 
-                targetBtn.style.backgroundColor = '';
+                targetBtn.style.removeProperty('background-color');
+                targetBtn.style.removeProperty('color');
                 targetBtn.dataset.bypassQueue = '1';
+                targetBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 targetBtn.click();
 
-                // Wait until generation completes (max 95s)
+                // Give DOM 2.5s to switch button into "Stop" / "Step 1 of 6"
+                await new Promise(r => setTimeout(r, 2500));
+
+                // Now wait until all 6 steps finish
                 let waited = 0;
-                while (waited < 95000) {
-                    await new Promise(r => setTimeout(r, 1500));
-                    waited += 1500;
-                    const stillInDom = document.body.contains(targetBtn);
-                    const bTxt = stillInDom ? targetBtn.textContent.trim() : '';
-                    const stillBusy = stillInDom && (targetBtn.disabled || /generating|writing|working|wait/i.test(bTxt));
-                    if (!stillBusy) break;
+                while (isAnyEssayCurrentlyGenerating() && waited < 480000) {
+                    await new Promise(r => setTimeout(r, 2000));
+                    waited += 2000;
+                    syncManualQueueBadges();
                 }
 
-                // 5-second cooldown before starting the next queued essay
                 if (manualEssayQueue.length > 0) {
                     await new Promise(r => setTimeout(r, 5000));
                 }
@@ -8902,12 +8944,10 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
         }
     }
 
-    // Intercept clicks on any "Generate arguments" button in #fodder-root
     document.addEventListener('click', e => {
         const btn = e.target.closest('#fodder-root button');
         if (!btn || btn.closest('#essay-top-action-group') || btn.closest('#essay-fodder-hub-drawer')) return;
 
-        // Allow internal queue trigger to pass through directly to original handler
         if (btn.dataset.bypassQueue === '1') {
             delete btn.dataset.bypassQueue;
             return;
@@ -8924,9 +8964,17 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
 
         const existingIdx = manualEssayQueue.indexOf(topic);
         if (existingIdx !== -1) {
-            // Clicking an already-queued button removes it from queue
             manualEssayQueue.splice(existingIdx, 1);
             syncManualQueueBadges();
+            return;
+        }
+
+        // If nothing is currently running and queue is empty, start immediately without purple badge
+        if (!isAnyEssayCurrentlyGenerating() && !manualQueueBusy && manualEssayQueue.length === 0) {
+            btn.dataset.bypassQueue = '1';
+            btn.click();
+            // Start watcher so if user clicks 2nd/3rd buttons right after, queue picks them up
+            setTimeout(() => { if (manualEssayQueue.length > 0) runManualEssayQueue(); }, 1000);
             return;
         }
 
@@ -8935,7 +8983,7 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
         runManualEssayQueue();
     }, true);
 
-    setInterval(syncManualQueueBadges, 700);
+    setInterval(syncManualQueueBadges, 600);
     setInterval(injectEssayFodderEnhancements, 600);
 })();
 </script>
