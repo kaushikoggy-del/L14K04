@@ -8821,7 +8821,121 @@ Return ONLY a valid JSON array (no markdown fences) with this exact schema:
             if (expEl) expEl.disabled = isHub;
         }
     });
+// 4. MULTI-CLICK SEQUENTIAL QUEUE FOR INDIVIDUAL "Generate arguments" BUTTONS
+    const manualEssayQueue = [];
+    let manualQueueBusy = false;
 
+    function getEssayTopicFromBtn(btn) {
+        const card = btn.closest('div.rounded-xl, div.rounded-lg, div.border') || btn.parentElement?.parentElement;
+        if (!card) return '';
+        const textLines = card.innerText.split('\n').map(s => s.trim()).filter(Boolean);
+        return textLines.find(l =>
+            l.length > 8 &&
+            !/^(20\d\d|19\d\d|Abstract|Philosophical|GS-like|Model essay ready|Angle:|Generate|Read model|Clear|Queued|My recent news)/i.test(l)
+        ) || textLines[0] || '';
+    }
+
+    function syncManualQueueBadges() {
+        const fr = document.getElementById('fodder-root');
+        if (!fr) return;
+        fr.querySelectorAll('button').forEach(b => {
+            if (b.closest('#essay-top-action-group') || b.closest('#essay-fodder-hub-drawer')) return;
+            const txt = b.textContent.trim();
+            if (!/^(Generate arguments|Queued \(#\d+\))$/i.test(txt)) return;
+            const topic = getEssayTopicFromBtn(b);
+            const qIdx = manualEssayQueue.indexOf(topic);
+            if (qIdx !== -1) {
+                b.innerHTML = `<i class="fa-solid fa-clock"></i> Queued (#${qIdx + 1})`;
+                b.style.backgroundColor = '#7c3aed';
+            } else if (/^Queued/i.test(txt)) {
+                b.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i> Generate arguments';
+                b.style.backgroundColor = '';
+            }
+        });
+    }
+
+    async function runManualEssayQueue() {
+        if (manualQueueBusy) return;
+        manualQueueBusy = true;
+
+        try {
+            while (manualEssayQueue.length > 0) {
+                const nextTopic = manualEssayQueue[0];
+                const fr = document.getElementById('fodder-root');
+                if (!fr) break;
+
+                const targetBtn = Array.from(fr.querySelectorAll('button')).find(b =>
+                    !b.closest('#essay-top-action-group') &&
+                    /^(Generate arguments|Queued \(#1\))$/i.test(b.textContent.trim()) &&
+                    getEssayTopicFromBtn(b) === nextTopic
+                );
+
+                // Remove from waiting list now that it is actively starting
+                manualEssayQueue.shift();
+                syncManualQueueBadges();
+
+                if (!targetBtn) continue;
+
+                targetBtn.style.backgroundColor = '';
+                targetBtn.dataset.bypassQueue = '1';
+                targetBtn.click();
+
+                // Wait until generation completes (max 95s)
+                let waited = 0;
+                while (waited < 95000) {
+                    await new Promise(r => setTimeout(r, 1500));
+                    waited += 1500;
+                    const stillInDom = document.body.contains(targetBtn);
+                    const bTxt = stillInDom ? targetBtn.textContent.trim() : '';
+                    const stillBusy = stillInDom && (targetBtn.disabled || /generating|writing|working|wait/i.test(bTxt));
+                    if (!stillBusy) break;
+                }
+
+                // 5-second cooldown before starting the next queued essay
+                if (manualEssayQueue.length > 0) {
+                    await new Promise(r => setTimeout(r, 5000));
+                }
+            }
+        } finally {
+            manualQueueBusy = false;
+            syncManualQueueBadges();
+        }
+    }
+
+    // Intercept clicks on any "Generate arguments" button in #fodder-root
+    document.addEventListener('click', e => {
+        const btn = e.target.closest('#fodder-root button');
+        if (!btn || btn.closest('#essay-top-action-group') || btn.closest('#essay-fodder-hub-drawer')) return;
+
+        // Allow internal queue trigger to pass through directly to original handler
+        if (btn.dataset.bypassQueue === '1') {
+            delete btn.dataset.bypassQueue;
+            return;
+        }
+
+        const txt = btn.textContent.trim();
+        if (!/^(Generate arguments|Queued \(#\d+\))$/i.test(txt)) return;
+
+        e.preventDefault();
+        e.stopImmediatePropagation();
+
+        const topic = getEssayTopicFromBtn(btn);
+        if (!topic) return;
+
+        const existingIdx = manualEssayQueue.indexOf(topic);
+        if (existingIdx !== -1) {
+            // Clicking an already-queued button removes it from queue
+            manualEssayQueue.splice(existingIdx, 1);
+            syncManualQueueBadges();
+            return;
+        }
+
+        manualEssayQueue.push(topic);
+        syncManualQueueBadges();
+        runManualEssayQueue();
+    }, true);
+
+    setInterval(syncManualQueueBadges, 700);
     setInterval(injectEssayFodderEnhancements, 600);
 })();
 </script>
