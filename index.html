@@ -5169,11 +5169,13 @@ If reliable sources clearly disagree with the official key, keep the Answer as p
         const qs = currentQs();
         const yrs = [...new Set(qs.map(q => Number(q.year)).filter(Boolean))].sort((a, b) => a - b);
         const sel = (id, label, opts, cur) => `<label class="flex items-center gap-1">${label} <select id="${id}" class="bg-black/30 border border-gray-600 rounded-lg px-2 py-1">${opts.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
-        let h = `<div class="flex gap-2 text-xs"><button type="button" data-view="pyq" class="px-3 py-1.5 rounded-lg border font-semibold ${state.view === 'pyq' ? 'bg-amber-600 text-white border-amber-400' : 'border-gray-600 text-gray-300'}"><i class="fa-solid fa-chart-column"></i> PYQ Analysis</button><button type="button" data-view="perf" class="px-3 py-1.5 rounded-lg border font-semibold ${state.view === 'perf' ? 'bg-teal-600 text-white border-teal-400' : 'border-gray-600 text-gray-300'}"><i class="fa-solid fa-user-check"></i> My Test Performance &amp; Priority</button><button type="button" data-view="mains" class="px-3 py-1.5 rounded-lg border font-semibold ${state.view === 'mains' ? 'bg-violet-600 text-white border-violet-400' : 'border-gray-600 text-gray-300'}"><i class="fa-solid fa-pen-nib"></i> Mains PYQ Analyser</button></div>`;
-        if (state.view === 'mains') {
-            root.innerHTML = h + '<div id="mains-root"></div>';
+        let h = `<div class="flex gap-2 text-xs"><button type="button" data-view="pyq" class="px-3 py-1.5 rounded-lg border font-semibold ${state.view === 'pyq' ? 'bg-amber-600 text-white border-amber-400' : 'border-gray-600 text-gray-300'}"><i class="fa-solid fa-chart-column"></i> PYQ Analysis</button><button type="button" data-view="perf" class="px-3 py-1.5 rounded-lg border font-semibold ${state.view === 'perf' ? 'bg-teal-600 text-white border-teal-400' : 'border-gray-600 text-gray-300'}"><i class="fa-solid fa-user-check"></i> My Test Performance &amp; Priority</button><button type="button" data-view="mains" class="px-3 py-1.5 rounded-lg border font-semibold ${state.view === 'mains' ? 'bg-violet-600 text-white border-violet-400' : 'border-gray-600 text-gray-300'}"><i class="fa-solid fa-pen-nib"></i> Mains PYQ Analyser</button><button type="button" data-view="fodder" class="px-3 py-1.5 rounded-lg border font-semibold ${state.view === 'fodder' ? 'bg-rose-600 text-white border-rose-400' : 'border-gray-600 text-gray-300'}"><i class="fa-solid fa-feather-pointed"></i> Essay Fodder</button></div>`;
+        if (state.view === 'mains' || state.view === 'fodder') {
+            const fd = state.view === 'fodder';
+            root.innerHTML = h + (fd ? '<div id="fodder-root" class="space-y-3 mt-3"></div>' : '<div id="mains-root"></div>');
             root.onclick = e => { const v = e.target.closest('[data-view]'); if (v) { state.view = v.dataset.view; renderInsights(); } };
-            if (window.mainsRender) window.mainsRender(root.querySelector('#mains-root'));
+            if (fd) { if (window.fodderRender) window.fodderRender(root.querySelector('#fodder-root')); }
+            else if (window.mainsRender) window.mainsRender(root.querySelector('#mains-root'));
             return;
         }
         h += `<div class="flex flex-wrap items-center gap-3 text-xs text-gray-300">` +
@@ -6108,6 +6110,7 @@ ${paper === 'ESSAY' ? '- ESSAY paper: Section A and Section B each list several 
     const saveJ = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
     const LS_DIM = 'mains_dims_v1';
     let syl = loadJ(LS_SYL, {}), sug = loadJ(LS_SUG, {}), dimStore = loadJ(LS_DIM, {});
+    window.mainsEssayThemes = ESSAY_THEMES; window.mainsSug = () => sug;   // used by Essay Fodder
     // Built-in syllabus (GS1-GS3) supplied by the user; used only where nothing is saved yet. Subject marks below are starting guesses - change them in the Syllabus tab.
     const SEED = {"GS1": {"raw": "(built-in syllabus)", "subjects": [{"name": "Art & Culture", "nature": "static", "topics": ["Indian culture - art forms (ancient to modern)", "Indian culture - literature (ancient to modern)", "Indian culture - architecture (ancient to modern)"]}, {"name": "Modern History", "nature": "static", "topics": ["Modern Indian history from mid-18th century - significant events", "Modern Indian history - personalities", "Modern Indian history - issues", "Freedom struggle - various stages", "Freedom struggle - important contributors from different parts of the country"]}, {"name": "Post-Independence India", "nature": "static", "topics": ["Post-independence consolidation within the country", "Post-independence reorganization within the country"]}, {"name": "World History", "nature": "static", "topics": ["Industrial Revolution", "World wars", "Redrawal of national boundaries", "Colonization", "Decolonization", "Political philosophies - Communism, Capitalism, Socialism etc. and their effects on society"]}, {"name": "Indian Society", "nature": "mixed", "topics": ["Salient features of Indian society", "Diversity of India", "Role of women and women's organizations", "Population and associated issues", "Poverty and developmental issues", "Urbanization - problems and remedies", "Effects of globalization on Indian society", "Social empowerment", "Communalism", "Regionalism", "Secularism"]}, {"name": "Geography", "nature": "mixed", "topics": ["Salient features of world's physical geography", "Distribution of key natural resources across the world (incl. South Asia and India)", "Factors for location of primary, secondary and tertiary industries (world and India)", "Important geophysical phenomena - earthquakes, tsunami, volcanic activity, cyclone etc.", "Changes in critical geographical features (water-bodies, ice-caps) and in flora and fauna, and their effects"]}]}, "GS2": {"raw": "(built-in syllabus)", "subjects": [{"name": "Indian Polity & Constitution", "nature": "mixed", "topics": ["Indian Constitution - historical underpinnings, evolution, features", "Constitutional amendments", "Significant provisions and Basic Structure", "Functions and responsibilities of the Union and the States", "Federal structure - issues and challenges", "Devolution of powers and finances up to local levels and challenges", "Separation of powers between organs", "Dispute redressal mechanisms and institutions", "Comparison of the Indian constitutional scheme with other countries", "Parliament and State Legislatures - structure, functioning, conduct of business", "Parliament and State Legislatures - powers, privileges and issues", "Executive - structure, organization and functioning (ministries and departments)", "Judiciary - structure, organization and functioning", "Pressure groups and formal/informal associations and their role in polity", "Salient features of the Representation of People's Act", "Appointment to constitutional posts", "Powers, functions and responsibilities of constitutional bodies", "Statutory, regulatory and quasi-judicial bodies"]}, {"name": "Governance", "nature": "dynamic", "topics": ["Government policies and interventions for development in various sectors", "Issues in design and implementation of policies", "Development processes and the development industry - NGOs, SHGs, donors, charities, stakeholders", "Governance - transparency and accountability", "E-governance - applications, models, successes, limitations, potential", "Citizens' Charters and institutional measures", "Role of civil services in a democracy"]}, {"name": "Social Justice", "nature": "dynamic", "topics": ["Welfare schemes for vulnerable sections by Centre and States and their performance", "Mechanisms, laws, institutions and bodies for protection of vulnerable sections", "Social sector - health", "Social sector - education", "Social sector - human resources", "Issues relating to poverty and hunger"]}, {"name": "International Relations", "nature": "dynamic", "topics": ["India and its neighbourhood - relations", "Bilateral groupings and agreements involving India or affecting its interests", "Regional groupings and agreements involving India or affecting its interests", "Global groupings and agreements involving India or affecting its interests", "Effect of policies and politics of developed and developing countries on India's interests", "Indian diaspora", "Important international institutions, agencies and fora - structure, mandate"]}]}, "GS3": {"raw": "(built-in syllabus)", "subjects": [{"name": "Indian Economy & Infrastructure", "nature": "dynamic", "topics": ["Planning", "Mobilization of resources", "Growth, development and employment", "Inclusive growth and issues arising from it", "Government budgeting", "Land reforms in India", "Effects of liberalization on the economy", "Changes in industrial policy and effects on industrial growth", "Infrastructure - energy", "Infrastructure - ports, roads, airports, railways etc.", "Investment models"]}, {"name": "Agriculture", "nature": "mixed", "topics": ["Major crops and cropping patterns", "Irrigation types and systems", "Storage, transport and marketing of agricultural produce - issues and constraints", "E-technology in aid of farmers", "Direct and indirect farm subsidies and Minimum Support Prices", "Public Distribution System - objectives, functioning, limitations, revamping", "Buffer stocks and food security", "Technology missions", "Economics of animal-rearing", "Food processing and related industries - scope, location, supply chain management"]}, {"name": "Science & Technology", "nature": "dynamic", "topics": ["Developments in science and technology and their applications and effects in everyday life", "Achievements of Indians in science and technology", "Indigenization of technology and developing new technology", "IT, computers, robotics", "Space", "Nano-technology", "Bio-technology", "Intellectual Property Rights"]}, {"name": "Environment & Disaster Management", "nature": "dynamic", "topics": ["Conservation", "Environmental pollution and degradation", "Environmental Impact Assessment", "Disaster and disaster management"]}, {"name": "Internal Security", "nature": "dynamic", "topics": ["Linkages between development and spread of extremism", "Role of external state and non-state actors in creating challenges to internal security", "Communication networks, media and social networking sites in internal security challenges", "Basics of cyber security", "Money-laundering and its prevention", "Security challenges and their management in border areas", "Linkages of organized crime with terrorism", "Various security forces and agencies and their mandate"]}]}};
     Object.keys(SEED).forEach(k => { if (!(syl[k] && syl[k].subjects && syl[k].subjects.length)) syl[k] = JSON.parse(JSON.stringify(SEED[k])); });
@@ -6722,6 +6725,365 @@ Reply ONLY with a JSON array: [{"dimension":"","why":"","kind":"static","hook":"
 </script>
 
 <script>
+// ===== ESSAY FODDER (Insights > Essay Fodder): model essays per theme, built to a topper's Essay strategy =====
+(function () {
+    const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const norm = x => String(x || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const pop = o => (window.showPopup || (() => {}))(o);
+    const api = () => window.mainsApi;
+    const themes = () => window.mainsEssayThemes || [];
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const str = x => String(x == null ? '' : x).trim();
+    const arr = x => Array.isArray(x) ? x : [];
+    const strs = (x, n) => arr(x).map(str).filter(Boolean).slice(0, n || 50);
+    let idb = null, fod = {}, loaded = false, root = null, hashN = 0;
+    const ui = { open: {}, view: null, busy: '', step: '', stop: false, kind: 'ALL', q: '', hl: true, addFor: '', err: '' };
+
+    // ---------- storage (IndexedDB: model essays are long, localStorage would fill up) ----------
+    const openDb = () => new Promise((res, rej) => { const r = indexedDB.open('essay_fodder_v1', 1); r.onupgradeneeded = () => r.result.createObjectStore('e', { keyPath: 'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    async function load() {
+        try { idb = await openDb(); await new Promise(res => { const q = idb.transaction('e').objectStore('e').getAll(); q.onsuccess = () => { q.result.forEach(x => { fod[x.id] = x; }); res(); }; q.onerror = () => res(); }); } catch (e) {}
+        loaded = true;
+    }
+    const putRec = rec => idb ? new Promise(res => { try { const t = idb.transaction('e', 'readwrite'); t.objectStore('e').put(JSON.parse(JSON.stringify(rec))); t.oncomplete = () => res(true); t.onerror = () => res(false); t.onabort = () => res(false); } catch (e) { res(false); } }) : Promise.resolve(false);
+    const delRec = id => idb ? new Promise(res => { try { const t = idb.transaction('e', 'readwrite'); t.objectStore('e').delete(id); t.oncomplete = () => res(true); t.onerror = () => res(false); } catch (e) { res(false); } }) : Promise.resolve(false);
+
+    // ---------- the mentor's rules (every stage of the generator receives all of these) ----------
+    const MENTOR = `You are a senior UPSC Essay mentor writing a MODEL ESSAY for an aspirant to learn from. It is a model answer, so be descriptive and deep; do not worry about word limits. Follow this topper's strategy (Ifra Shams Ansari, AIR 24, CSE 2025, Essay 140 marks) completely:
+
+WHAT UPSC REWARDS
+- Marks come from VARIED, SOLID ARGUMENTS and real analysis and reflective understanding, not from examples alone. An example is allowed only to support a solid argument; an example with no argument is empty noise. Give each argument depth: cause, mechanism, consequence, nuance.
+- The essay is about philosophies, arguments and reflection. It is NOT an extension of GS: no political-economic-social data dumps.
+- Anchor the essay to the topic's KEYWORDS again and again and weave every example back to them. Use synonyms too (for example: romantic = passion, imagination, idealism; scientific = precision, evidence).
+- Do not stay neutral ("this is good, that is also good"): that defensive technique harms. The ANTITHESIS challenges the topic with a genuinely new angle few people write, and it must get real space (several paragraphs), because it shows criticality.
+
+STRUCTURE (fixed): Introduction (an anecdote linked to the topic) > Thesis (many varied arguments) > Challenges and solutions (obstacles inside the thesis, and their solutions) > Antithesis (the logical opposite of the topic) > Synthesis > Conclusion.
+- Introduction: an anecdote (film, personal experience, a paradox or parallel worlds). The keywords of the topic must appear INSIDE the anecdote, so the link to the topic is natural and does not digress. Do not define the keywords; the "What" is handled by how the anecdote links to the topic. Do not force an innovation that does not come naturally.
+- Thesis arguments come from brainstorming with What, Why, When, How and What if (Why usually gives 5 to 6 points). These prompts are ONLY for generating ideas. NEVER write What / Why / When / How as headings, labels or abstract forms in the essay; state the argument directly ("this happens because...").
+- Challenges are obstacles inside your thesis (not the opposite view); solutions answer them. Signal them with poetic transition phrases, not by writing the word "challenge".
+- Synthesis: bring everything together and HOLD THE TENSION; no binary answer and no neutral evening-out. Do not sound preachy or self-righteous (avoid "should"); build on what "can" be done, based on the situation and journey, and let a well-chosen quote do the heavy lifting. A "way forward" is a GS idea and is not needed.
+- Conclusion: sum up the arguments so the examiner knows the essay has ended, reuse the SAME hook (anecdote) as the introduction for a sense of wholeness, and end with a poem, song lines or a quote (borrowed words leave a good impression). Leave the reader with a small philosophy.
+
+WRITING
+- One paragraph = one idea, in the pattern ARGUMENT - EXAMPLE - RESOLUTION: state the claim, support it with an example, then weave the example back into the essay's keywords and structure. One well-prepared example can serve several arguments if woven properly.
+- Be concise and clear: short and medium sentences, one idea per sentence, no information dumping, no jargon, no empty grammar. Every paragraph must leave the reader something to retain: soul and resonance, not noise.
+- Do not rely on transition words (moreover, firstly, secondly, furthermore, additionally). Reassert the keyword of the essay. Use poetic transition phrases that signal the next move, for example: "two sides of a coin", "taking a leaf out of nature's book", "a way to overcome this".
+- Subheadings are optional; if used they must be catchy and short (for example "Simplicity, not simplification") and never hide weak transitions.
+
+EXAMPLES
+- Make them UNIQUE and VARIED. Do not use the overused ones (Buddha, Mahatma Gandhi, Ambedkar, Vivekananda, Kalam, Mother Teresa, Steve Jobs, Mandela, Newton, Einstein as generic quotes). Draw from the aspirant's kind of engagement: films and series (Indian parallel cinema and world cinema), sports and sportspeople, nature and animals, science and physics, folklore and myths from different regions, poetry and songs (Indian languages and world), literature, lesser-known episodes of history, architecture, music, food, technology, everyday observation. Recent events only if you are SURE of them.
+- NEVER invent a fact, quote, name, number, film scene or event. If you are not certain of the exact words of a quote or the exact details, paraphrase carefully and mark confidence "verify"; mark "sure" only for what you are certain of.`;
+
+    // ---------- items: past essays of a theme + suggested angles + the aspirant's own topics ----------
+    const mainQs = () => (api() ? api().all() : []).filter(q => q.paper === 'ESSAY');
+    function itemsFor(th) {
+        const out = [], seen = new Set();
+        mainQs().filter(q => q.tag && q.tag.subject === th).sort((a, b) => b.year - a.year).forEach(q => { out.push({ id: q.id, theme: th, text: str(q.question), year: q.year, section: q.section || '', kind: q.tag.kind || 'abstract', dim: str(q.tag.dimension), source: 'pyq' }); seen.add(q.id); });
+        const sg = window.mainsSug ? window.mainsSug()['ESSAY|' + th] : null;
+        if (sg && sg.items) sg.items.forEach(i => { const id = 'sg|' + th + '|' + norm(i.dimension).slice(0, 60); out.push({ id, theme: th, text: str(i.dimension) + (i.why ? ' - ' + str(i.why) : ''), topic: str(i.dimension), year: 0, kind: i.kind === 'ca' ? 'topical' : 'abstract', dim: str(i.dimension), source: 'sg', hook: str(i.hook) }); seen.add(id); });
+        Object.values(fod).filter(r => r.theme === th && r.source === 'custom' && !seen.has(r.id)).forEach(r => out.push({ id: r.id, theme: th, text: r.text, year: 0, kind: r.kind || 'abstract', dim: '', source: 'custom' }));
+        return out;
+    }
+    const statusOf = id => { const r = fod[id]; if (!r) return 'none'; return r.done ? 'done' : (r.plan ? 'partial' : 'none'); };
+
+    // ---------- generator: several short AI calls (plan, intro, thesis, challenges, antithesis, synthesis) so nothing times out ----------
+    const call = (prompt, label) => { const f = api() && api().callBatch; if (!f) return Promise.reject(new Error('The AI engine is not ready yet. Reload the page.')); return f([{ text: prompt }], label, true, { timeout: 90000, maxTokens: 8192, budget: 300000 }); };
+    const one = async (prompt, label) => { const a = await call(prompt, label); const o = a && a[0]; if (!o || typeof o !== 'object') throw new Error('The AI reply was not in the expected form. Try again.'); return o; };
+    const many = async (prompt, label) => { const a = await call(prompt, label); if (!Array.isArray(a) || !a.length) throw new Error('The AI reply was empty. Try again.'); return a; };
+    const usedElsewhere = id => {
+        const l = []; Object.values(fod).forEach(r => { if (r.id === id) return; (r.thesis || []).concat(r.anti || [], r.cs || []).forEach(p => { if (p && p.example && p.example.text) l.push(str(p.example.text).slice(0, 70)); }); if (r.intro && r.intro.hook) l.push(str(r.intro.hook).slice(0, 70)); });
+        return l.slice(-40);
+    };
+    const ctx = r => {
+        const p = r.plan;
+        return `TOPIC: "${r.text}"\nTHEME: ${r.theme}${r.dim ? '\nANGLE: ' + r.dim : ''}\nKEYWORDS (reassert them; use synonyms): ${p.keywords.map(k => k.word + (k.synonyms.length ? ' (= ' + k.synonyms.join(', ') + ')' : '')).join('; ')}\nWhat the topic is really asking: ${p.reading}\nANECDOTE / HOOK chosen for the introduction (reuse it in the conclusion): ${p.hook.idea}\nPLAN OF THE ESSAY:\n- Thesis arguments: ${p.thesis.map((t, i) => (i + 1) + '. ' + t.label + ': ' + t.claim).join(' | ')}\n- Challenge inside the thesis: ${p.challenge.obstacle} -> Solution: ${p.challenge.solution}\n- Antithesis: ${p.antithesis.claim}${p.antithesis.angles.length ? ' (angles: ' + p.antithesis.angles.join('; ') + ')' : ''}\n- Synthesis tension to hold: ${p.synthesis.tension}`;
+    };
+    const AVOID = r => { const u = usedElsewhere(r.id); return u.length ? `\nEXAMPLES / HOOKS ALREADY USED in the aspirant's other model essays - do NOT reuse these: ${u.join(' | ')}` : ''; };
+    const exOf = e => ({ text: str(e && e.text), category: str(e && e.category), confidence: e && e.confidence === 'sure' ? 'sure' : 'verify' });
+    const paraOf = (o, label) => ({ label: str(o.label || label), subheading: str(o.subheading), argument: str(o.argument), example: exOf(o.example), resolution: str(o.resolution), paragraph: str(o.paragraph) });
+
+    const STAGES = [
+        { k: 'plan', name: 'Planning: keywords, brainstorm, hook, arguments' },
+        { k: 'intro', name: 'Introduction' },
+        { k: 'thesis', name: 'Thesis arguments' },
+        { k: 'cs', name: 'Challenges and solutions' },
+        { k: 'anti', name: 'Antithesis' },
+        { k: 'end', name: 'Synthesis, conclusion and repository' }
+    ];
+    const have = (r, k) => k === 'plan' ? !!r.plan : k === 'intro' ? !!r.intro : k === 'thesis' ? !!(r.plan && (r.thesis || []).length >= r.plan.thesis.length) : k === 'cs' ? (r.cs || []).length > 0 : k === 'anti' ? (r.anti || []).length > 0 : !!(r.syn && r.concl);
+    const clearFrom = (r, k) => { const order = STAGES.map(x => x.k); order.slice(order.indexOf(k)).forEach(x => { if (x === 'plan') r.plan = null; else if (x === 'intro') r.intro = null; else if (x === 'thesis') r.thesis = []; else if (x === 'cs') r.cs = []; else if (x === 'anti') r.anti = []; else { r.syn = null; r.concl = null; r.repo = []; r.takeaway = ''; } }); r.done = false; };
+
+    async function stage(r, k) {
+        if (k === 'plan') {
+            const rel = mainQs().filter(q => q.tag && q.tag.subject === r.theme && q.id !== r.id).sort((a, b) => b.year - a.year).slice(0, 12).map(q => `${q.year}: ${str(q.question).replace(/\s+/g, ' ').slice(0, 140)}`);
+            const o = await one(`${MENTOR}
+
+STEP 1 - PLAN. TOPIC: "${r.text}"
+THEME: ${r.theme}${r.dim ? '\nANGLE: ' + r.dim : ''}${r.hook ? '\nA useful example the aspirant may use: ' + r.hook : ''}
+Other past essays of the same theme (find overlapping arguments the aspirant can reuse):
+${rel.length ? rel.join('\n') : '(none)'}${AVOID(r)}
+
+Brainstorm like a topper and then plan. Return ONLY a JSON array with ONE object:
+[{"keywords":[{"word":"keyword of the topic","synonyms":["synonym or related idea"]}],"reading":"2 sentences: what the topic is really asking and the stand the essay will take (not a dictionary definition)",
+"brainstorm":{"what":["..."],"why":["5 to 7 distinct reasons / arguments"],"when":["..."],"how":["..."],"whatif":["..."]},
+"hook":{"kind":"film | personal experience | paradox | parallel worlds | folklore | sport | nature","idea":"the anecdote to open with, in 2 to 3 sentences, naming the keywords of the topic INSIDE the anecdote","link":"how the anecdote links to the topic without digressing","confidence":"sure | verify"},
+"thesis":[{"label":"2-4 word name of the dimension (psychological, social, economic, philosophical, ethical, historical, ...)","claim":"the argument in one clear sentence"}],
+"challenge":{"obstacle":"an obstacle INSIDE the thesis","solution":"how it is answered"},
+"antithesis":{"claim":"the logical opposite of the topic, a genuinely new angle","angles":["2 to 4 different ways to argue it"]},
+"synthesis":{"tension":"the tension to hold without evening it out"},
+"closing":{"kind":"poem | song | quote","lines":"the exact lines or a careful paraphrase","source":"poet / song / author","confidence":"sure | verify"},
+"pages":[{"part":"Introduction","pages":"1","paragraphs":"2"}],
+"overlap":[{"topic":"a past essay topic of the same theme","shared":"the argument that carries over"}],
+"pick":"1-2 sentences: for what kind of aspirant is this topic a good choice, and what would they need ready to do it justice"}]
+Rules: give 6 or 7 thesis arguments, each of a DIFFERENT dimension. The "pages" plan must cover Introduction, Thesis, Challenges and solutions, Antithesis, Synthesis and Conclusion for a 13 to 16 page essay at about 2 to 3 paragraphs a page.`, 'Essay plan');
+            const bs = o.brainstorm || {};
+            const plan = {
+                keywords: arr(o.keywords).map(x => ({ word: str(x && x.word), synonyms: strs(x && x.synonyms, 8) })).filter(x => x.word).slice(0, 8),
+                reading: str(o.reading), brainstorm: { what: strs(bs.what, 8), why: strs(bs.why, 9), when: strs(bs.when, 8), how: strs(bs.how, 8), whatif: strs(bs.whatif, 8) },
+                hook: { kind: str(o.hook && o.hook.kind), idea: str(o.hook && o.hook.idea), link: str(o.hook && o.hook.link), confidence: o.hook && o.hook.confidence === 'sure' ? 'sure' : 'verify' },
+                thesis: arr(o.thesis).map(t => ({ label: str(t && t.label), claim: str(t && t.claim) })).filter(t => t.claim).slice(0, 8),
+                challenge: { obstacle: str(o.challenge && o.challenge.obstacle), solution: str(o.challenge && o.challenge.solution) },
+                antithesis: { claim: str(o.antithesis && o.antithesis.claim), angles: strs(o.antithesis && o.antithesis.angles, 5) },
+                synthesis: { tension: str(o.synthesis && o.synthesis.tension) },
+                closing: { kind: str(o.closing && o.closing.kind), lines: str(o.closing && o.closing.lines), source: str(o.closing && o.closing.source), confidence: o.closing && o.closing.confidence === 'sure' ? 'sure' : 'verify' },
+                pages: arr(o.pages).map(p => ({ part: str(p && p.part), pages: str(p && p.pages), paragraphs: str(p && p.paragraphs) })).filter(p => p.part),
+                overlap: arr(o.overlap).map(p => ({ topic: str(p && p.topic), shared: str(p && p.shared) })).filter(p => p.topic).slice(0, 6), pick: str(o.pick)
+            };
+            if (!plan.keywords.length || plan.thesis.length < 3 || !plan.hook.idea || !plan.antithesis.claim) throw new Error('The plan came back incomplete. Try again.');
+            r.plan = plan; return;
+        }
+        const C = ctx(r) + AVOID(r);
+        if (k === 'intro') {
+            const o = await one(`${MENTOR}
+
+${C}
+
+STEP 2 - INTRODUCTION. Write the introduction (2 or 3 paragraphs, each 110 to 170 words) as flowing prose: open with the anecdote and develop it vividly, place the topic's keywords naturally INSIDE the anecdote, then link it to the topic and lead into the thesis. Do not define the keywords and do not announce the structure.
+Return ONLY a JSON array with ONE object: [{"hook":"the hook in 6-12 words","paragraphs":["...","..."]}]`, 'Introduction');
+            const ps = strs(o.paragraphs, 4); if (!ps.length) throw new Error('The introduction came back empty. Try again.');
+            r.intro = { hook: str(o.hook) || r.plan.hook.idea.slice(0, 80), paragraphs: ps }; return;
+        }
+        if (k === 'thesis') {
+            r.thesis = r.thesis || [];
+            while (r.thesis.length < r.plan.thesis.length) {
+                if (ui.stop) throw new Error('Stopped.');
+                const from = r.thesis.length, take = r.plan.thesis.slice(from, from + 3), already = r.thesis.map(t => t.label + ' (example: ' + t.example.text.slice(0, 50) + ')').join(' | ');
+                const list = await many(`${MENTOR}
+
+${C}
+
+STEP 3 - THESIS ARGUMENTS ${from + 1} to ${from + take.length}.${already ? '\nAlready written (do not repeat their ideas or examples): ' + already : ''}
+Write ONE descriptive, analytical paragraph (160 to 230 words) for each of these arguments, in this order:
+${take.map((t, i) => (from + i + 1) + '. ' + t.label + ': ' + t.claim).join('\n')}
+Each paragraph follows ARGUMENT (state the claim directly and develop its reasoning: cause, mechanism, consequence, nuance) - EXAMPLE (one fresh, unusual, well-chosen example, explained properly) - RESOLUTION (weave the example back into the topic's keywords and the essay's flow). One idea per paragraph; no "firstly / moreover"; never write What / Why / How as a label; no preaching.
+Return ONLY a JSON array with one object per argument:
+[{"label":"","subheading":"optional catchy 2-5 word subheading or empty","argument":"the claim in 1-2 sentences","example":{"text":"the example in one line","category":"film | sport | nature | science | folklore | poetry | literature | history | everyday | other","confidence":"sure | verify"},"resolution":"one sentence tying it back to the keywords","paragraph":"the full flowing paragraph that contains the argument, example and resolution"}]`, `Thesis ${from + 1}-${from + take.length}`);
+                const ok = list.map((o, i) => paraOf(o || {}, take[i] ? take[i].label : '')).filter(p => p.paragraph.length > 120);
+                if (!ok.length) throw new Error('The thesis paragraphs came back empty. Try again.');
+                r.thesis = r.thesis.concat(ok.slice(0, take.length)); r.ts = Date.now(); await putRec(r); redraw();
+            }
+            return;
+        }
+        if (k === 'cs') {
+            const list = await many(`${MENTOR}
+
+${C}
+
+STEP 4 - CHALLENGES AND SOLUTIONS. Write 2 or 3 paragraphs (150 to 210 words each). Each takes ONE obstacle that appears INSIDE the thesis (not the opposite view) and answers it with a solution, with a fresh example. Start with the planned challenge: ${r.plan.challenge.obstacle} -> ${r.plan.challenge.solution}. Signal each move with a poetic transition phrase; never write the word "challenge" as a label. Keep the keywords alive.
+Return ONLY a JSON array: [{"subheading":"optional catchy subheading or empty","obstacle":"the obstacle in one line","solution":"the solution in one line","example":{"text":"","category":"","confidence":"sure | verify"},"resolution":"one line tying back to the keywords","paragraph":"the full paragraph"}]`, 'Challenges and solutions');
+            const ok = list.map(o => ({ ...paraOf(o || {}, 'Challenge and solution'), obstacle: str(o && o.obstacle), solution: str(o && o.solution) })).filter(p => p.paragraph.length > 100).slice(0, 4);
+            if (!ok.length) throw new Error('Challenges came back empty. Try again.'); r.cs = ok; return;
+        }
+        if (k === 'anti') {
+            const list = await many(`${MENTOR}
+
+${C}
+
+STEP 5 - ANTITHESIS. Write 3 or 4 paragraphs (160 to 230 words each) that genuinely CHALLENGE the topic with a new angle few aspirants write: the logical opposite, not a token paragraph and not a neutral "both sides". Use the planned claim and angles: ${r.plan.antithesis.claim}${r.plan.antithesis.angles.length ? ' | ' + r.plan.antithesis.angles.join(' | ') : ''}. Each paragraph: Argument - Example (fresh, unusual) - Resolution (tie back to the keywords). The last paragraph should hand over to the synthesis with a poetic transition phrase.
+Return ONLY a JSON array: [{"label":"2-4 word angle","subheading":"optional catchy subheading or empty","argument":"","example":{"text":"","category":"","confidence":"sure | verify"},"resolution":"","paragraph":"the full paragraph"}]`, 'Antithesis');
+            const ok = list.map(o => paraOf(o || {}, 'Antithesis')).filter(p => p.paragraph.length > 120).slice(0, 5);
+            if (!ok.length) throw new Error('The antithesis came back empty. Try again.'); r.anti = ok; return;
+        }
+        if (k === 'end') {
+            const o = await one(`${MENTOR}
+
+${C}
+
+STEP 6 - SYNTHESIS, CONCLUSION AND REPOSITORY.
+Synthesis: 2 paragraphs (140 to 200 words each) that bring the thesis and the antithesis together and HOLD the tension: ${r.plan.synthesis.tension}. No binary answer, no neutral evening-out, not preachy (avoid "should"; speak of what "can" be done from the situation and the journey). Let a well-chosen quote or lines do the heavy lifting.
+Conclusion: 1 or 2 paragraphs (100 to 160 words): sum up the arguments so the examiner knows it has ended, REUSE the same hook as the introduction (${r.intro ? r.intro.hook : r.plan.hook.idea.slice(0, 100)}), and end with ${r.plan.closing.kind || 'a poem or song'} lines (planned: ${r.plan.closing.lines || 'choose one'}${r.plan.closing.source ? ' - ' + r.plan.closing.source : ''}); explain the context of the lines before using them. Leave the reader with a small philosophy.
+Repository: list 8 to 10 reusable items that this essay used or that fit this theme (examples, films, poems, sports, folklore, observations, quotes), each with the categories and the other arguments or themes it can serve, so the aspirant can add it to their own repository.
+Return ONLY a JSON array with ONE object:
+[{"synthesis":["...","..."],"conclusion":["...","..."],"takeaway":"the small philosophy in one sentence","closing":{"lines":"the lines used","source":"who","confidence":"sure | verify"},"repository":[{"item":"","category":"film | sport | nature | science | folklore | poetry | literature | history | everyday | quote | other","source":"title / person / work","use":"which arguments or themes it can serve","confidence":"sure | verify"}]}]`, 'Synthesis and conclusion');
+            const syn = strs(o.synthesis, 4), con = strs(o.conclusion, 3); if (!syn.length || !con.length) throw new Error('The synthesis or conclusion came back empty. Try again.');
+            r.syn = syn; r.concl = con; r.takeaway = str(o.takeaway);
+            r.closing = { lines: str(o.closing && o.closing.lines) || r.plan.closing.lines, source: str(o.closing && o.closing.source) || r.plan.closing.source, confidence: (o.closing && o.closing.confidence) === 'sure' ? 'sure' : 'verify' };
+            r.repo = arr(o.repository).map(x => ({ item: str(x && x.item), category: str(x && x.category), source: str(x && x.source), use: str(x && x.use), confidence: x && x.confidence === 'sure' ? 'sure' : 'verify' })).filter(x => x.item).slice(0, 12);
+            return;
+        }
+    }
+    async function generate(item, fromStage) {
+        if (ui.busy) return;
+        const r = fod[item.id] || (fod[item.id] = { id: item.id, theme: item.theme, text: item.topic && item.source === 'sg' ? item.topic : item.text, dim: item.dim, kind: item.kind, source: item.source, year: item.year, hook: item.hook || '', thesis: [], cs: [], anti: [], repo: [], ts: Date.now() });
+        if (fromStage) clearFrom(r, fromStage);
+        ui.busy = item.id; ui.stop = false; ui.err = ''; redraw();
+        try {
+            for (let i = 0; i < STAGES.length; i++) {
+                const st = STAGES[i]; if (have(r, st.k)) continue;
+                if (ui.stop) throw new Error('Stopped.');
+                ui.step = `Step ${i + 1} of ${STAGES.length}: ${st.name}...`; redraw();
+                await stage(r, st.k); r.ts = Date.now(); await putRec(r); redraw();
+            }
+            r.done = true; r.ts = Date.now(); await putRec(r); ui.view = item.id;
+        } catch (e) {
+            await putRec(r);
+            ui.err = String(e && e.message || e);
+            if (ui.err !== 'Stopped.') pop({ title: 'Essay not finished', type: 'error', html: `<div class="text-sm">${esc(ui.err)}</div><div class="text-xs text-gray-400 mt-2">What was written so far is saved. Press "Generate arguments" again to continue from where it stopped.</div>` });
+        }
+        ui.busy = ''; ui.step = ''; redraw();
+    }
+
+    // ---------- local mentor check (no AI): does the essay follow the rules? ----------
+    const words = t => (String(t).match(/[A-Za-zÀ-ɏ']+/g) || []).length;
+    const allParas = r => ((r.intro && r.intro.paragraphs) || []).concat((r.thesis || []).map(p => p.paragraph), (r.cs || []).map(p => p.paragraph), (r.anti || []).map(p => p.paragraph), r.syn || [], r.concl || []);
+    function check(r) {
+        const intro = ((r.intro && r.intro.paragraphs) || []).join(' '), th = (r.thesis || []).map(p => p.paragraph).join(' '), cs = (r.cs || []).map(p => p.paragraph).join(' '), an = (r.anti || []).map(p => p.paragraph).join(' '), sy = (r.syn || []).join(' '), co = (r.concl || []).join(' ');
+        const total = words(intro + ' ' + th + ' ' + cs + ' ' + an + ' ' + sy + ' ' + co) || 1, all = [intro, th, cs, an, sy, co].join(' ');
+        const kws = []; (r.plan ? r.plan.keywords : []).forEach(k => { kws.push(k.word); k.synonyms.forEach(s => kws.push(s)); });
+        const hits = kws.reduce((a, k) => a + (k.length > 2 ? (all.match(new RegExp('\\b' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')) || []).length : 0), 0);
+        const should = (all.match(/\bshould\b/gi) || []).length, trans = (all.match(/\b(moreover|furthermore|firstly|secondly|thirdly|additionally|in addition)\b/gi) || []).length;
+        const bad = allParas(r).filter(p => /^(what|why|when|how|what if)\s*[:?-]/i.test(p)).length + (r.thesis || []).concat(r.anti || [], r.cs || []).filter(p => /^(what|why|when|how|what if)$/i.test(p.subheading)).length;
+        const ex = (r.thesis || []).concat(r.anti || [], r.cs || []).map(p => norm(p.example && p.example.text)).filter(Boolean), uniq = new Set(ex).size;
+        const antiShare = Math.round(100 * words(an) / total), paras = allParas(r).length, kwPer = Math.round(10 * hits * 100 / total) / 10;
+        return [
+            [`${total} words, about ${Math.round(paras / 2.5 * 10) / 10} pages at 2-3 paragraphs a page`, true],
+            [`${(r.thesis || []).length} varied thesis arguments (aim 5 or more)`, (r.thesis || []).length >= 5],
+            [`Antithesis gets ${antiShare}% of the essay in ${(r.anti || []).length} paragraphs (aim 15% or more)`, antiShare >= 15],
+            [`Keywords and synonyms appear ${hits} times (${kwPer} per 100 words)`, hits >= 12],
+            [`${uniq} different examples across ${ex.length} paragraphs (each example used once here; reuse across essays is fine)`, uniq >= Math.max(1, ex.length - 1)],
+            [`"should" appears ${should} time${should === 1 ? '' : 's'} (keep it low - do not preach)`, should <= 4],
+            [`Transition words like moreover/firstly: ${trans} (keep it low)`, trans <= 3],
+            [`What / Why / How written as headings: ${bad} (must be 0)`, bad === 0]
+        ];
+    }
+
+    // ---------- rendering ----------
+    const hl = (t, r) => {
+        let h = esc(t); if (!ui.hl || !r.plan) return h;
+        const ks = []; r.plan.keywords.forEach(k => { ks.push(k.word); k.synonyms.forEach(s => ks.push(s)); });
+        const uniq = Array.from(new Set(ks.map(k => k.trim()).filter(k => k.length > 3))).sort((a, b) => b.length - a.length).slice(0, 30);
+        if (!uniq.length) return h;
+        try { h = h.replace(new RegExp('\\b(' + uniq.map(k => esc(k).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi'), '<mark class="bg-yellow-300/20 text-yellow-100 rounded px-0.5">$1</mark>'); } catch (e) {}
+        return h;
+    };
+    const conf = c => c === 'sure' ? '' : '<span class="ml-1 text-[10px] px-1 rounded border border-amber-500/50 text-amber-300" title="Check this fact / wording before you use it in your own notes">verify</span>';
+    const exLine = e => e && e.text ? `<div class="text-[11px] text-gray-400">Example: <span class="text-sky-300">${esc(e.text)}</span>${e.category ? ' <span class="text-gray-500">(' + esc(e.category) + ')</span>' : ''}${conf(e.confidence)}</div>` : '';
+    const sec = (title, cls, inner, stageKey, id) => `<div class="rounded-xl border ${cls} p-4 space-y-3"><div class="flex items-center gap-2"><div class="text-xs font-bold uppercase tracking-wider font-sans">${title}</div>${stageKey ? `<button type="button" data-fd="redo" data-id="${esc(id)}" data-st="${stageKey}" class="ml-auto text-[11px] text-gray-400 hover:text-white hover:underline" ${ui.busy ? 'disabled' : ''}><i class="fa-solid fa-rotate"></i> Write this part again</button>` : ''}</div>${inner}</div>`;
+    const para = (p, r, showParts) => `<div class="space-y-1">${p.subheading ? `<div class="text-sm font-bold text-gray-100 italic">${esc(p.subheading)}</div>` : ''}${p.label && showParts ? `<div class="text-[10px] uppercase tracking-wider text-gray-500 font-sans">${esc(p.label)}</div>` : ''}<p class="text-sm text-gray-100 leading-relaxed">${hl(p.paragraph, r)}</p>${showParts ? `<details class="text-[11px] text-gray-400"><summary class="cursor-pointer hover:text-gray-200">Argument - Example - Resolution</summary><div class="pl-3 pt-1 space-y-0.5"><div><b class="text-gray-300">Argument:</b> ${esc(p.argument || p.obstacle || '')}</div>${p.solution ? `<div><b class="text-gray-300">Solution:</b> ${esc(p.solution)}</div>` : ''}${exLine(p.example)}<div><b class="text-gray-300">Resolution:</b> ${esc(p.resolution)}</div></div></details>` : ''}</div>`;
+    function essayBody(r) {
+        const P = r.plan; let h = '';
+        h += `<div class="rounded-xl border border-gray-700 p-3 text-[11px] text-gray-300 space-y-1"><div><b class="text-gray-100">Topic:</b> ${esc(r.text)}</div><div><b class="text-gray-100">What it is really asking:</b> ${esc(P.reading)}</div>${P.pick ? `<div><b class="text-gray-100">Should you pick this topic in the exam?</b> ${esc(P.pick)}</div>` : ''}<div class="flex flex-wrap gap-1.5 pt-1">${P.keywords.map(k => `<span class="px-1.5 py-0.5 rounded border border-yellow-400/40 bg-yellow-300/10 text-yellow-100">${esc(k.word)}${k.synonyms.length ? ' = ' + esc(k.synonyms.slice(0, 4).join(', ')) : ''}</span>`).join('')}</div></div>`;
+        h += `<details class="rounded-xl border border-gray-700 p-3"><summary class="cursor-pointer text-xs font-bold text-sky-300 font-sans">Brainstorm sheet and page plan (for YOU to learn from - do not write these labels in the essay)</summary><div class="grid md:grid-cols-2 gap-3 pt-2 text-[11px] text-gray-300">${[['What', P.brainstorm.what], ['Why', P.brainstorm.why], ['When', P.brainstorm.when], ['How', P.brainstorm.how], ['What if', P.brainstorm.whatif]].map(([t, l]) => l.length ? `<div><div class="font-bold text-gray-100">${t}</div><ul class="list-disc pl-4 space-y-0.5">${l.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>` : '').join('')}<div><div class="font-bold text-gray-100">Page plan</div><ul class="list-disc pl-4 space-y-0.5">${P.pages.map(x => `<li>${esc(x.part)}: ${esc(x.pages)} page(s), ${esc(x.paragraphs)} paragraph(s)</li>`).join('')}</ul></div>${P.overlap.length ? `<div><div class="font-bold text-gray-100">Arguments that overlap with other past essays</div><ul class="list-disc pl-4 space-y-0.5">${P.overlap.map(x => `<li><b>${esc(x.topic)}</b>: ${esc(x.shared)}</li>`).join('')}</ul></div>` : ''}</div></details>`;
+        h += sec('Introduction', 'border-violet-500/40 bg-violet-900/5 text-violet-300', `<div class="text-[11px] text-gray-400">Hook: ${esc(P.hook.kind)}${conf(P.hook.confidence)} - ${esc(P.hook.link)}</div>${r.intro.paragraphs.map(p => `<p class="text-sm text-gray-100 leading-relaxed">${hl(p, r)}</p>`).join('')}`, 'intro', r.id);
+        h += sec(`Thesis - ${r.thesis.length} varied arguments`, 'border-sky-500/40 bg-sky-900/5 text-sky-300', r.thesis.map(p => para(p, r, true)).join(''), 'thesis', r.id);
+        h += sec('Challenges and solutions (inside the thesis)', 'border-amber-500/40 bg-amber-900/5 text-amber-300', r.cs.map(p => para(p, r, true)).join(''), 'cs', r.id);
+        h += sec('Antithesis - the new angle', 'border-rose-500/40 bg-rose-900/5 text-rose-300', r.anti.map(p => para(p, r, true)).join(''), 'anti', r.id);
+        h += sec('Synthesis - hold the tension', 'border-emerald-500/40 bg-emerald-900/5 text-emerald-300', r.syn.map(p => `<p class="text-sm text-gray-100 leading-relaxed">${hl(p, r)}</p>`).join(''), 'end', r.id);
+        h += sec('Conclusion', 'border-teal-500/40 bg-teal-900/5 text-teal-300', `${r.concl.map(p => `<p class="text-sm text-gray-100 leading-relaxed">${hl(p, r)}</p>`).join('')}${r.closing && r.closing.lines ? `<div class="text-xs text-gray-300 border-l-2 border-teal-500/60 pl-3 italic">${esc(r.closing.lines)}${r.closing.source ? ' - ' + esc(r.closing.source) : ''}${conf(r.closing.confidence)}</div>` : ''}${r.takeaway ? `<div class="text-xs text-teal-200"><b>Small philosophy to leave behind:</b> ${esc(r.takeaway)}</div>` : ''}`, null);
+        if ((r.repo || []).length) h += `<div class="rounded-xl border border-fuchsia-500/40 bg-fuchsia-900/5 p-4 space-y-2"><div class="text-xs font-bold uppercase tracking-wider text-fuchsia-300 font-sans">Add to your own repository (revise only what you can reproduce)</div><div class="grid md:grid-cols-2 gap-2">${r.repo.map(x => `<div class="rounded-lg border border-gray-700 p-2 text-[11px] text-gray-300"><b class="text-gray-100">${esc(x.item)}</b>${conf(x.confidence)}<div class="text-gray-500">${esc(x.category)}${x.source ? ' - ' + esc(x.source) : ''}</div><div>Can serve: ${esc(x.use)}</div></div>`).join('')}</div></div>`;
+        h += `<div class="rounded-xl border border-gray-700 p-3 space-y-1"><div class="text-xs font-bold uppercase tracking-wider text-gray-300 font-sans">Mentor check (done by the site, not by AI)</div>${check(r).map(([t, ok]) => `<div class="text-[11px] ${ok ? 'text-emerald-300' : 'text-amber-300'}">${ok ? '&#10003;' : '&#9888;'} ${esc(t)}</div>`).join('')}<div class="text-[11px] text-gray-500 pt-1">Use this essay to learn the method. Brainstorm yourself first, then compare - do not outsource your thinking to AI. Rewrite weak parts in your own words and get feedback that has substance.</div></div>`;
+        return h;
+    }
+    function toMd(r) {
+        const P = r.plan; let t = `# ${r.text}\n\nTheme: ${r.theme}\n\n**What it is really asking:** ${P.reading}\n\n**Keywords:** ${P.keywords.map(k => k.word + (k.synonyms.length ? ' (' + k.synonyms.join(', ') + ')' : '')).join('; ')}\n`;
+        t += `\n## Brainstorm sheet (not to be written in the essay)\n` + [['What', P.brainstorm.what], ['Why', P.brainstorm.why], ['When', P.brainstorm.when], ['How', P.brainstorm.how], ['What if', P.brainstorm.whatif]].map(([a, l]) => l.length ? `**${a}**\n` + l.map(x => '- ' + x).join('\n') : '').filter(Boolean).join('\n\n') + '\n';
+        t += `\n## Page plan\n` + P.pages.map(x => `- ${x.part}: ${x.pages} page(s), ${x.paragraphs} paragraph(s)`).join('\n') + '\n';
+        const ps = (title, list) => `\n## ${title}\n\n` + list.map(p => (p.subheading ? `### ${p.subheading}\n\n` : '') + (typeof p === 'string' ? p : p.paragraph)).join('\n\n') + '\n';
+        t += ps('Introduction', r.intro.paragraphs) + ps('Thesis', r.thesis) + ps('Challenges and solutions', r.cs) + ps('Antithesis', r.anti) + ps('Synthesis', r.syn) + ps('Conclusion', r.concl);
+        if (r.closing && r.closing.lines) t += `\n> ${r.closing.lines}${r.closing.source ? ' - ' + r.closing.source : ''}\n`;
+        if (r.takeaway) t += `\nSmall philosophy: ${r.takeaway}\n`;
+        if ((r.repo || []).length) t += `\n## Repository\n` + r.repo.map(x => `- **${x.item}** (${x.category}${x.source ? ', ' + x.source : ''}) - can serve: ${x.use}${x.confidence === 'verify' ? ' [verify]' : ''}`).join('\n') + '\n';
+        t += `\n## Mentor check\n` + check(r).map(([a, ok]) => `- ${ok ? 'OK' : 'CHECK'}: ${a}`).join('\n') + '\n';
+        return t;
+    }
+    function download(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
+    const fname = r => 'Essay_' + norm(r.text).slice(0, 40).replace(/\s+/g, '_') + '.md';
+
+    function itemRow(it) {
+        const st = statusOf(it.id), r = fod[it.id], busy = ui.busy === it.id, open = ui.view === it.id;
+        const badge = st === 'done' ? '<span class="text-[10px] px-1.5 py-0.5 rounded border border-emerald-500/50 text-emerald-300">Model essay ready</span>' : st === 'partial' ? '<span class="text-[10px] px-1.5 py-0.5 rounded border border-amber-500/50 text-amber-300">Half written</span>' : '';
+        const src = it.source === 'pyq' ? `<span class="text-gray-500">${it.year}${it.section ? ' Sec ' + esc(it.section) : ''}</span>` : it.source === 'sg' ? '<span class="px-1.5 py-0.5 rounded border border-sky-500/40 text-sky-300 text-[10px]">Angle to prepare</span>' : '<span class="px-1.5 py-0.5 rounded border border-fuchsia-500/40 text-fuchsia-300 text-[10px]">My topic</span>';
+        const kind = it.kind === 'topical' ? '<span class="text-[10px] px-1.5 py-0.5 rounded border border-rose-500/40 text-rose-300">Topical</span>' : '<span class="text-[10px] px-1.5 py-0.5 rounded border border-sky-500/40 text-sky-300">Abstract</span>';
+        let h = `<div class="rounded-lg border ${open ? 'border-violet-500/60' : 'border-gray-700/60'} bg-black/20 p-3 space-y-2"><div class="flex flex-wrap items-start gap-2"><div class="flex-1 min-w-[16rem]"><div class="flex flex-wrap items-center gap-1.5 text-[11px]">${src} ${kind} ${badge}${it.dim ? `<span class="text-gray-500">Angle: ${esc(it.dim)}</span>` : ''}</div><div class="text-sm text-gray-100 pt-1">${esc(it.text)}</div></div><div class="flex flex-wrap gap-2 items-center">`;
+        if (busy) h += `<button type="button" data-fd="stop" class="px-3 py-1.5 bg-red-600 text-white rounded-lg text-xs font-bold">Stop</button>`;
+        else if (st === 'done') h += `<button type="button" data-fd="view" data-id="${esc(it.id)}" class="px-3 py-1.5 ${open ? 'bg-slate-600' : 'bg-violet-600 hover:bg-violet-500'} text-white rounded-lg text-xs font-bold">${open ? 'Hide essay' : 'Read model essay'}</button>`;
+        else h += `<button type="button" data-fd="gen" data-id="${esc(it.id)}" class="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold" ${ui.busy ? 'disabled' : ''}><i class="fa-solid fa-wand-magic-sparkles"></i> ${st === 'partial' ? 'Continue' : 'Generate arguments'}</button>`;
+        if (r && !busy && st !== 'none') h += `<button type="button" data-fd="del" data-id="${esc(it.id)}" class="text-[11px] text-red-300 hover:underline">${it.source === 'custom' ? 'Delete' : 'Clear'}</button>`;
+        h += '</div></div>';
+        if (busy) h += `<div class="text-[11px] text-violet-300"><i class="fa-solid fa-spinner fa-spin"></i> ${esc(ui.step)} <span class="text-gray-500">(each step is a separate AI call; a full essay takes a few minutes)</span></div>`;
+        if (open && st === 'done') h += `<div class="space-y-3 pt-2"><div class="flex flex-wrap gap-3 text-[11px] items-center"><button type="button" data-fd="copy" data-id="${esc(it.id)}" class="text-sky-300 hover:underline"><i class="fa-solid fa-copy"></i> Copy essay</button><button type="button" data-fd="dl" data-id="${esc(it.id)}" class="text-sky-300 hover:underline"><i class="fa-solid fa-download"></i> Download (.md)</button><button type="button" data-fd="redo" data-id="${esc(it.id)}" data-st="plan" class="text-amber-300 hover:underline" ${ui.busy ? 'disabled' : ''}><i class="fa-solid fa-rotate"></i> Write the whole essay again</button><label class="flex items-center gap-1 text-gray-300 cursor-pointer ml-auto"><input type="checkbox" data-fd="hl" ${ui.hl ? 'checked' : ''}> Highlight keywords</label></div>${essayBody(r)}</div>`;
+        return h + '</div>';
+    }
+    function draw() {
+        if (!root || !document.body.contains(root)) return;
+        const th = themes(), qs = mainQs(), tagged = qs.filter(q => q.tag);
+        const sel = 'bg-black/30 border border-gray-600 rounded-lg px-2 py-1';
+        const nDone = Object.values(fod).filter(r => r.done).length;
+        let h = `<div class="bg-card p-4 rounded-xl border border-rose-500/30 space-y-3 text-xs text-gray-300"><div class="flex flex-wrap items-center gap-3"><div class="text-sm font-bold text-gray-100"><i class="fa-solid fa-feather-pointed text-rose-300"></i> Essay Fodder - model essays, theme by theme</div><span><b class="text-rose-300">${nDone}</b> model essays ready</span>${nDone ? '<button type="button" data-fd="dlall" class="ml-auto text-sky-300 hover:underline"><i class="fa-solid fa-download"></i> Download all model essays (.md)</button>' : ''}</div>
+            <div>Your Essay analysis is used here: every theme shows the essays UPSC has asked, the angles still worth preparing, and a <b>Generate arguments</b> button on each. It writes a full model essay in the topper's method: unique introduction, many varied thesis arguments, challenges and solutions, a real antithesis, a synthesis that holds the tension, a conclusion that returns to the hook, and a repository of examples to add to your own notes. You can generate them one by one, slowly.</div>
+            <details><summary class="cursor-pointer text-sky-300">The mentor rules every essay follows</summary><ul class="list-disc pl-5 pt-1 space-y-0.5 text-[11px]"><li>Marks come from varied, solid arguments with depth - examples only support an argument.</li><li>Fixed structure: anecdote > thesis > challenges and solutions > antithesis > synthesis > conclusion.</li><li>One paragraph = one idea: Argument - Example - Resolution; the keywords and their synonyms are repeated throughout.</li><li>A real antithesis with proper space; no neutral "this is good, that is also good".</li><li>What / Why / When / How are only for brainstorming and never written in the essay.</li><li>Fresh, varied examples (films, sport, nature, folklore, poetry...), never the same Buddha / Gandhi examples; examples already used in your other model essays are avoided.</li><li>Synthesis holds the tension, is not preachy; the conclusion reuses the introduction's hook and ends with a poem, song or quote.</li><li>Examples and quotes that the AI is not fully sure of are tagged <b class="text-amber-300">verify</b> - check them before you rely on them.</li></ul></details>
+            <div class="flex flex-wrap items-center gap-3"><input id="fd-q" value="${esc(ui.q)}" placeholder="Search essay topics..." class="${sel} w-56"><select id="fd-kind" class="${sel}"><option value="ALL">All kinds</option><option value="abstract" ${ui.kind === 'abstract' ? 'selected' : ''}>Abstract / philosophical</option><option value="topical" ${ui.kind === 'topical' ? 'selected' : ''}>Topical / contemporary</option></select><span class="text-gray-500">${tagged.length} essay topics tagged from your Mains PYQs</span></div>
+            ${!tagged.length ? '<div class="text-amber-300">No tagged essay topics yet. In <b>Mains PYQ Analyser &gt; Analysis &gt; Essay Paper</b> press "Tag all questions (AI)" so the essays are arranged under the 18 themes. You can still add your own topic under any theme below.</div>' : ''}</div>`;
+        const lastY = Math.max(...qs.map(q => q.year), 0);
+        th.forEach(t => {
+            let items = itemsFor(t);
+            const asked = items.filter(i => i.source === 'pyq'), key = 'th|' + t, open = !!ui.open[key];
+            const f = items.filter(i => (ui.kind === 'ALL' || i.kind === ui.kind) && (!ui.q || norm(i.text + ' ' + i.dim).includes(norm(ui.q))));
+            const ready = items.filter(i => statusOf(i.id) === 'done').length, last = asked.length ? Math.max(...asked.map(i => i.year)) : 0;
+            const years = [...new Set(asked.map(i => i.year))].sort((a, b) => b - a).map(y => `<span class="px-1.5 py-0.5 rounded bg-gray-700/70 text-gray-200">${y}</span>`).join(' ');
+            const forceOpen = ui.q && f.length;
+            h += `<div class="bg-card rounded-xl border border-gray-700/60"><button type="button" data-fd="theme" data-k="${esc(key)}" class="w-full text-left p-3 flex flex-wrap items-center gap-2"><span class="text-sm font-bold text-gray-100">${(open || forceOpen) ? '&#9662;' : '&#9656;'} ${esc(t)}</span><span class="text-[11px] text-gray-400">${asked.length ? asked.length + ' asked' : '<span class="text-amber-300">never asked</span>'}${last && lastY - last >= 5 ? ' - not since ' + last : ''}</span><span class="text-[11px] flex flex-wrap gap-1">${years}</span><span class="ml-auto text-[11px] ${ready ? 'text-emerald-300' : 'text-gray-500'}">${ready}/${items.length} model essays</span></button>`;
+            if (open || forceOpen) {
+                h += `<div class="px-3 pb-3 space-y-2">`;
+                h += f.length ? f.map(itemRow).join('') : `<div class="text-[11px] text-gray-500">${items.length ? 'Nothing matches the filter.' : 'No essay is saved under this theme yet. Suggest angles in Analysis > Essay Paper, or add your own topic below.'}</div>`;
+                h += `<div class="flex flex-wrap items-center gap-2 pt-1"><input data-fd-add="${esc(t)}" placeholder="Write your own essay topic for this theme..." class="${sel} flex-1 min-w-[14rem] text-xs"><button type="button" data-fd="add" data-theme="${esc(t)}" class="px-3 py-1.5 bg-fuchsia-700 hover:bg-fuchsia-600 text-white rounded-lg text-xs font-bold">Add topic</button></div></div>`;
+            }
+            h += '</div>';
+        });
+        const keep = root.scrollTop; root.innerHTML = h; root.scrollTop = keep;
+        const q = root.querySelector('#fd-q'); if (q) { q.oninput = () => { ui.q = q.value; clearTimeout(ui._t); ui._t = setTimeout(() => { draw(); const n = root.querySelector('#fd-q'); if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); } }, 350); }; }
+        const k = root.querySelector('#fd-kind'); if (k) k.onchange = () => { ui.kind = k.value; draw(); };
+    }
+    const redraw = () => { try { draw(); } catch (e) { console.warn('[fodder]', e); } };
+    function onClick(e) {
+        const b = e.target.closest('[data-fd]'); if (!b) return;
+        const a = b.dataset.fd, id = b.dataset.id;
+        const item = () => { const t = themes(); for (const th of t) { const f = itemsFor(th).find(x => x.id === id); if (f) return f; } return null; };
+        if (a === 'theme') { ui.open[b.dataset.k] = !ui.open[b.dataset.k]; draw(); }
+        else if (a === 'gen') { const it = item(); if (it) generate(it); }
+        else if (a === 'redo') { const r = fod[id], it = item(); if (r && it) { const st = b.dataset.st; const go = () => generate(it, st); if (st === 'plan') pop({ title: 'Write the whole essay again?', type: 'warn', html: '<div class="text-sm">The current model essay of this topic will be replaced.</div><div class="flex gap-2 pt-2"><button type="button" id="fd-yes" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold">Write again</button><button type="button" id="fd-no" class="px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-bold">Cancel</button></div>', onOpen: (box, close) => { box.querySelector('#fd-no').onclick = close; box.querySelector('#fd-yes').onclick = () => { close(); go(); }; } }); else go(); } }
+        else if (a === 'stop') { ui.stop = true; ui.step = 'Stopping after this step...'; draw(); }
+        else if (a === 'view') { ui.view = ui.view === id ? null : id; draw(); }
+        else if (a === 'del') { const r = fod[id]; if (!r) return; pop({ title: 'Delete this model essay?', type: 'warn', html: `<div class="text-sm">${esc(r.text.slice(0, 140))}</div><div class="flex gap-2 pt-2"><button type="button" id="fd-yes" class="px-3 py-1.5 bg-red-600 text-white rounded-lg text-xs font-bold">Delete</button><button type="button" id="fd-no" class="px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-bold">Cancel</button></div>`, onOpen: (box, close) => { box.querySelector('#fd-no').onclick = close; box.querySelector('#fd-yes').onclick = async () => { await delRec(id); delete fod[id]; if (ui.view === id) ui.view = null; close(); draw(); }; } }); }
+        else if (a === 'copy') { const r = fod[id]; if (r) { const t = toMd(r); const ok = () => pop({ title: 'Copied', type: 'ok', html: '<div>The model essay is copied.</div>' }); try { navigator.clipboard.writeText(t).then(ok, () => download(fname(r), t)); } catch (x) { download(fname(r), t); } } }
+        else if (a === 'dl') { const r = fod[id]; if (r) download(fname(r), toMd(r)); }
+        else if (a === 'dlall') { const l = Object.values(fod).filter(r => r.done).sort((x, y) => themes().indexOf(x.theme) - themes().indexOf(y.theme)); download('Essay_model_essays_all.md', l.map(r => `\n\n---\n\n# THEME: ${r.theme}\n\n` + toMd(r)).join('')); }
+        else if (a === 'hl') { ui.hl = !!b.checked; draw(); }
+        else if (a === 'add') {
+            const th = b.dataset.theme, inp = root.querySelector(`[data-fd-add="${CSS.escape(th)}"]`), text = inp ? inp.value.trim() : '';
+            if (text.length < 6) { pop({ title: 'Topic is too short', type: 'info', html: '<div class="text-sm">Type the essay topic or quote in full.</div>' }); return; }
+            const nid = 'cu|' + th + '|' + norm(text).slice(0, 60);
+            if (!fod[nid]) { fod[nid] = { id: nid, theme: th, text, kind: 'abstract', source: 'custom', thesis: [], cs: [], anti: [], repo: [], ts: Date.now() }; putRec(fod[nid]); }
+            ui.open['th|' + th] = true; draw();
+        }
+    }
+    window.fodderRender = function (el) {
+        root = el; el.onclick = onClick;
+        const go = () => { if (api() && api().isLoaded && !api().isLoaded()) { el.innerHTML = '<div class="bg-card p-6 rounded-xl border border-gray-700/60 text-xs text-gray-300">Loading your Mains questions...</div>'; setTimeout(() => { if (root === el) go(); }, 800); return; } draw(); };
+        if (!loaded) { el.innerHTML = '<div class="bg-card p-6 rounded-xl border border-gray-700/60 text-xs text-gray-300">Loading...</div>'; load().then(go); } else go();
+    };
+})();
+
 // ===== CURRENT AFFAIRS: GS > Subject > Topic filters, month-wise issues from June 2026, subject-specific briefs, PYQ links =====
 (function () {
     const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
