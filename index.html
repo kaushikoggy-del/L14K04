@@ -5302,6 +5302,10 @@ If reliable sources clearly disagree with the official key, keep the Answer as p
     const skip = new Set(), fails = {};
     const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const isPaused = () => { try { return localStorage.getItem('elim_paused') !== '0'; } catch (e) { return true; } };  // paused by default; press Resume to start
+    const allowUnv = () => { try { return localStorage.getItem('elim_unverified') !== '0'; } catch (e) { return true; } };   // default ON: do not wait for Gemini to verify the facts
+    const hasX = q => !!(window.explMap && explMap[q.id]);
+    const unvX = q => hasX(q) && !!(window.explIsUnverified && explIsUnverified(explMap[q.id]));
+    const basisOf = q => !hasX(q) ? 'none' : unvX(q) ? 'unverified' : 'verified';
     const inRange = q => { const y = Number(q.year); return y >= FROM_YEAR && y <= TO_YEAR; };
     const ready = q => /^[A-D]$/i.test(String(q.officialKey || '')) && Array.isArray(q.options) && q.options.length === 4;
 
@@ -5321,7 +5325,7 @@ If reliable sources clearly disagree with the official key, keep the Answer as p
     window.elimBoxHtml = function (q) {
         const e = elimMap[q.id];
         let inner;
-        if (e) inner = fmt(e.text) + `<div class="pt-1"><button type="button" onclick="elimRegen('${q.id}')" class="text-gray-500 hover:text-gray-300 underline">Regenerate</button> <button type="button" onclick="elimEdit('${q.id}')" class="text-gray-500 hover:text-gray-300 underline ml-2">Edit</button></div>`;
+        if (e) inner = fmt(e.text) + (e.basis && e.basis !== 'verified' ? `<div class="text-[10px] text-amber-300 pt-1">${e.basis === 'none' ? 'Written before an explanation existed.' : 'Written from an unverified explanation.'} It is redone automatically once the facts are verified.</div>` : '') + `<div class="pt-1"><button type="button" onclick="elimRegen('${q.id}')" class="text-gray-500 hover:text-gray-300 underline">Regenerate</button> <button type="button" onclick="elimEdit('${q.id}')" class="text-gray-500 hover:text-gray-300 underline ml-2">Edit</button></div>`;
         else if (q.eliminationLogic && !/^Pending deep AI enrichment/i.test(q.eliminationLogic)) inner = esc(q.eliminationLogic);
         else if (inRange(q) && ready(q)) inner = '<span class="text-amber-300">Being prepared in the background - check again later.</span>';
         else inner = esc(q.eliminationLogic || '');
@@ -5396,7 +5400,7 @@ ${q.question}
 ${q.options.map((o, i) => `(${L[i]}) ${o}`).join('\n')}
 OFFICIAL KEY: (${L[ki]}) ${q.options[ki]}
 
-VERIFIED FACTS (explanation written earlier from web sources - rely on these facts to judge each option; if a fact conflicts with a word-pattern, the fact wins):
+${basisOf(q) === 'verified' ? 'VERIFIED FACTS (explanation written earlier from web sources - rely on these facts to judge each option; if a fact conflicts with a word-pattern, the fact wins):' : basisOf(q) === 'unverified' ? 'FACTS FROM AN UNVERIFIED EXPLANATION (not yet checked on the web - it may contain mistakes. Use it only where it agrees with your own careful knowledge and with the official key; never build an elimination on a fact you doubt, and say so in the Confidence line):' : 'NO EXPLANATION EXISTS YET. Judge from the question, the official key, your own careful knowledge and the pattern rulebook. Where an option depends on a fact you are not sure of, say so and give Low confidence:'}
 ${(window.explMap && explMap[q.id] && explMap[q.id].text || '').slice(0, 1800)}
 
 Hints from a simple script (may be wrong - verify yourself):
@@ -5418,17 +5422,21 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
     // ---------- Scheduler ----------
     function next() {
         if (window._elimPriority) { const id = window._elimPriority; window._elimPriority = null; const q = pyqDatabase.find(x => x.id === id); if (q) return q; }
-        const ok = q => inRange(q) && ready(q) && !elimMap[q.id] && !skip.has(q.id) && !!(window.explMap && explMap[q.id]) && !(window.explIsUnverified && explIsUnverified(explMap[q.id]));
+        const base = q => inRange(q) && ready(q) && !elimMap[q.id] && !skip.has(q.id);
+        const okV = q => base(q) && hasX(q) && !unvX(q);                    // facts already verified: always first
+        const okU = q => base(q) && allowUnv();                              // facts not verified (or no explanation yet): only when the switch is ON
+        const redo = q => allowUnv() && inRange(q) && !skip.has(q.id) && elimMap[q.id] && elimMap[q.id].basis && elimMap[q.id].basis !== 'verified' && !elimMap[q.id].edited && hasX(q) && !unvX(q);   // facts got verified later: write it again on the verified facts
         let shown = []; try { shown = _renderQs || []; } catch (e) {}
-        return shown.find(ok) || pyqDatabase.find(ok);
+        return shown.find(okV) || pyqDatabase.find(okV) || pyqDatabase.find(redo) || shown.find(okU) || pyqDatabase.find(okU);
     }
     function kick(ms) { clearTimeout(timer); timer = setTimeout(tick, ms); }
     function bar() {
         const el = document.getElementById('elim-status-bar'); if (!el) return;
         const all = pyqDatabase.filter(q => inRange(q) && ready(q)), done = all.filter(q => elimMap[q.id]).length;
         const paused = isPaused();
-        el.innerHTML = `<span><i class="fa-solid fa-scissors text-emerald-300"></i> Elimination logic ready (${FROM_YEAR}-${TO_YEAR}): <b class="text-emerald-300">${done}</b> / ${all.length}</span><span class="text-gray-500">${esc(paused ? 'Paused' : lastMsg)}</span><span class="flex gap-3"><button type="button" onclick="elimTogglePause()" class="text-emerald-300 hover:underline">${paused ? 'Resume' : 'Pause'}</button><button type="button" onclick="elimExport()" class="text-gray-400 hover:underline">Export</button><button type="button" onclick="document.getElementById('elim-import-input').click()" class="text-gray-400 hover:underline">Import</button></span>`;
+        el.innerHTML = `<span><i class="fa-solid fa-scissors text-emerald-300"></i> Elimination logic ready (${FROM_YEAR}-${TO_YEAR}): <b class="text-emerald-300">${done}</b> / ${all.length}</span><span class="text-gray-500">${esc(paused ? 'Paused' : lastMsg)}</span><span class="flex gap-3"><button type="button" onclick="elimToggleUnv()" class="${allowUnv() ? 'text-amber-300' : 'text-gray-400'} hover:underline" title="ON: write elimination logic even before the facts are verified (redone automatically after verification). OFF: wait for verified facts.">Before verification: ${allowUnv() ? 'ON' : 'OFF'}</button><button type="button" onclick="elimTogglePause()" class="text-emerald-300 hover:underline">${paused ? 'Resume' : 'Pause'}</button><button type="button" onclick="elimExport()" class="text-gray-400 hover:underline">Export</button><button type="button" onclick="document.getElementById('elim-import-input').click()" class="text-gray-400 hover:underline">Import</button></span>`;
     }
+    window.elimToggleUnv = function () { try { localStorage.setItem('elim_unverified', allowUnv() ? '0' : '1'); } catch (e) {} skip.clear(); bar(); if (!isPaused()) kick(500); };
     window.elimTogglePause = function () { try { localStorage.setItem('elim_paused', isPaused() ? '0' : '1'); } catch (e) {} bar(); if (!isPaused()) kick(500); };
     window.elimExport = function () { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(Object.values(elimMap))], { type: 'application/json' })); a.download = `UPSC_Elimination_${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
     async function tick() {
@@ -5437,11 +5445,11 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
             if (isPaused()) { bar(); delay = 30000; return; }
             if (typeof aiGenerate !== 'function' || !aiHasKeys()) { lastMsg = 'Add an API key in Settings to start'; bar(); delay = 60000; return; }
             const q = next();
-            if (!q) { const waiting = pyqDatabase.some(x => inRange(x) && ready(x) && !elimMap[x.id]); lastMsg = waiting ? 'Waiting for verified explanations (facts) - unverified Groq ones need Gemini to check them' : 'All questions done'; bar(); delay = waiting ? 20000 : 60000; return; }
+            if (!q) { const waiting = pyqDatabase.some(x => inRange(x) && ready(x) && !elimMap[x.id]); lastMsg = waiting ? 'Waiting for verified explanations (facts) - turn "Before verification" ON to continue now' : 'All questions done'; bar(); delay = waiting ? 20000 : 60000; return; }
             lastMsg = `Writing... (${q.exam} ${q.year})`; bar();
             try {
                 const out = await aiGenerate(q, { prompt: buildPrompt(q), noSearch: true, maxTokens: 3000 });
-                await put({ id: q.id, text: out.text.trim(), model: out.model, ts: Date.now() });
+                await put({ id: q.id, text: out.text.trim(), model: out.model, basis: basisOf(q), ts: Date.now() });
                 refreshBox(q.id); backoff = 0; errs = 0; lastMsg = 'Working in the background';
             } catch (e) {
                 errs++;
