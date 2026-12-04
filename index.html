@@ -4649,6 +4649,17 @@ If reliable sources clearly disagree with the official key, add a last line star
     let lastQuotaMsg = '', lastKeyErr = '', lastModelErr = '';   // what Google last said (shown in the status bar when every key is resting)
     const minCoolLeft = keys => { const now = Date.now(); const left = keys.map(k => (keyCool[k] || 0) - now).filter(x => x > 0); return left.length ? Math.min(...left) : 0; };
     const availGeminiKeys = () => getKeys().filter(k => !((keyCool[k] || 0) > Date.now())).length;
+    const isRejected = k => !!keyBadAt[k] && Date.now() - keyBadAt[k] < 16 * 60000;   // Google rejected this key (401 / 403) a moment ago
+    // what to tell the user when Google rejects the keys: why, how many, and what to do next
+    window.aiKeyHelp = function (e) {
+        const m = String((e && e.message) || '').replace(/\s+/g, ' '), keys = getKeys(), bad = keys.filter(isRejected).length;
+        const dead = /deleted or disabled|ACCOUNT_STATE_INVALID/i.test(m);
+        let raw = ''; try { raw = localStorage.getItem('upsc_gemini_api_key') || ''; } catch (x) {}
+        const hasAlt = raw.split(/[\s,;]+/).some(k => k.startsWith('gsk_') || k.startsWith('sk-or-'));
+        let t = `Google rejected ${bad || 'your'} Gemini key${bad === 1 ? '' : 's'}${keys.length ? ' (of ' + keys.length + ')' : ''}` + (dead ? ': the Google project or service account behind ' + (bad === 1 ? 'it was' : 'each key was') + ' disabled or deleted (401). Google usually emails the account owner about this. These keys cannot be fixed - they must be replaced.' : ': ' + m.slice(0, 90) + '.');
+        t += hasAlt ? (altOff() ? ' To keep going now, switch "Groq fallback" ON in the Explanations bar (it uses your Groq / OpenRouter key).' : ' The Groq / OpenRouter keys are used meanwhile.') : ' Add working Gemini keys (from a project in good standing) or a free Groq / OpenRouter key in the API Key Vault.';
+        return t;
+    };
     async function generateFor(q, opts) {
         const keys = getKeys();
         const strictW = strictOn() && !(opts && opts.noSearch);                 // strict mode applies to explanations, not to elimination logic
@@ -4694,7 +4705,8 @@ If reliable sources clearly disagree with the official key, add a last line star
             }
         }
         if (last && last.kind === 'model' && lastHard) last = lastHard;   // show the real cause, not just the last model that was not found
-        if (last && last.kind === 'key' && quotaAny) { const k2 = new ExplErr('Some keys are resting after their limit and the others were rejected by Google (' + String(last.message || '').replace(/\s+/g, ' ').slice(0, 90) + ')', 'quota'); k2.retryMs = 60000; last = k2; }
+        const restKeys = keys.filter(k => (keyCool[k] || 0) > Date.now() && !isRejected(k));   // resting after their limit (not rejected)
+        if (last && last.kind === 'key' && (quotaAny || restKeys.length)) { const k2 = new ExplErr(`${restKeys.length || 'Some'} Gemini key(s) are resting after their limit and ${keys.filter(isRejected).length} were rejected by Google (${String(last.message || '').replace(/\s+/g, ' ').slice(0, 70)})`, 'quota'); k2.retryMs = Math.max(10000, minCoolLeft(restKeys) || 60000); last = k2; }
         if (last && last.kind === 'quota' && !last.retryMs) last.retryMs = Math.max(10000, minCoolLeft(keys));
         // All Gemini keys are exhausted / busy: try Groq and OpenRouter keys (no web search, so no sources)
         if (geminiOnly) throw last || new ExplErr('Unknown error', 'other');
@@ -4907,7 +4919,7 @@ If reliable sources clearly disagree with the official key, keep the Answer as p
                 const e = bad[0].e; consecutiveErrors++;
                 if ((e.kind === 'quota' || e.kind === 'busy') && e.retryMs) { delay = Math.max(10000, Math.min(e.retryMs, 3600000)); lastMsg = `Keys resting after their limit - next key is back in ${Math.ceil(delay / 1000)} s (${availGeminiKeys()} of ${getKeys().length} keys ready)`; }
                 else if (e.kind === 'quota' || e.kind === 'busy') { backoff = Math.min(MAX_BACKOFF_MS, backoff ? backoff * 2 : 60000); delay = backoff; lastMsg = `Gemini is busy / limit reached - retrying in ${Math.round(backoff / 60000)} min (${String(e.message).replace(/\s+/g, ' ').slice(0, 110)})`; }
-                else if (e.kind === 'key') { delay = 3 * 60000; lastMsg = 'API key problem: ' + String(e.message || '').replace(/\s+/g, ' ').slice(0, 110) + ' - press "Check keys" or fix the keys in Settings'; }
+                else if (e.kind === 'key') { delay = 3 * 60000; lastMsg = window.aiKeyHelp ? window.aiKeyHelp(e) + ' Press "Check keys" to see each key.' : 'API key problem: ' + String(e.message || '').replace(/\s+/g, ' ').slice(0, 110); }
                 else { bad.forEach(r => { failCount[r.q.id] = (failCount[r.q.id] || 0) + 1; if (failCount[r.q.id] >= 3) skip.add(r.q.id); }); lastMsg = 'Last try failed (' + explainError(e.message).why + ')'; if (consecutiveErrors >= 8) { delay = 10 * 60000; consecutiveErrors = 0; } }
                 console.warn('[explanations]', e.message);
                 updateBar();
@@ -5435,7 +5447,7 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
                 errs++;
                 if ((e.kind === 'quota' || e.kind === 'busy') && e.retryMs) { delay = Math.max(10000, Math.min(e.retryMs, 3600000)); lastMsg = `Keys resting after their limit - retrying in ${Math.ceil(delay / 1000)} s`; }
                 else if (e.kind === 'quota' || e.kind === 'busy') { backoff = Math.min(MAX_BACKOFF, backoff ? backoff * 2 : 60000); delay = backoff; lastMsg = `Gemini is busy / limit reached - retrying in ${Math.round(backoff / 60000)} min (${String(e.message).replace(/\s+/g, ' ').slice(0, 90)})`; }
-                else if (e.kind === 'key') { delay = 3 * 60000; lastMsg = 'API key problem: ' + String(e.message || '').replace(/\s+/g, ' ').slice(0, 110) + ' - press "Check keys" (Explanations bar) or fix the keys in Settings'; }
+                else if (e.kind === 'key') { delay = 3 * 60000; lastMsg = window.aiKeyHelp ? window.aiKeyHelp(e) + ' Press "Check keys" (Explanations bar) to see each key.' : 'API key problem: ' + String(e.message || '').replace(/\s+/g, ' ').slice(0, 110); }
                 else { fails[q.id] = (fails[q.id] || 0) + 1; if (fails[q.id] >= 3) skip.add(q.id); lastMsg = 'Last try failed: ' + String(e.message).slice(0, 80); if (errs >= 8) { delay = 10 * 60000; errs = 0; } }
                 console.warn('[elimination]', e.message);
             }
