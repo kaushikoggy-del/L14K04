@@ -1654,28 +1654,31 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
         function populateExplorerThemes() {
             const subject = document.getElementById('filter-subject').value;
             const themeSelect = document.getElementById('filter-theme');
-            themeSelect.innerHTML = '<option value="ALL">All Micro-Themes</option>';
+            const prev = themeSelect.value;
 
+            // Only the micro-themes of the chosen subject (taxonomy + themes already used by that subject's questions)
             let themesToDisplay = [];
             if (subject === 'ALL') {
                 Object.values(TAXONOMY).forEach(list => themesToDisplay.push(...list));
-            } else if (TAXONOMY[subject]) {
-                themesToDisplay = TAXONOMY[subject];
+                pyqDatabase.forEach(q => { if (q.theme) themesToDisplay.push(q.theme); });
+            } else {
+                if (TAXONOMY[subject]) themesToDisplay.push(...TAXONOMY[subject]);
+                pyqDatabase.forEach(q => { if (q.theme && q.subject === subject) themesToDisplay.push(q.theme); });
             }
+            const list = Array.from(new Set(themesToDisplay)).sort();
 
-            // Also include unique themes from DB
-            pyqDatabase.forEach(q => {
-                if (q.theme && !themesToDisplay.includes(q.theme)) {
-                    themesToDisplay.push(q.theme);
-                }
-            });
-
-            Array.from(new Set(themesToDisplay)).sort().forEach(t => {
+            themeSelect.innerHTML = '';
+            const all = document.createElement('option');
+            all.value = 'ALL';
+            all.textContent = subject === 'ALL' ? 'All Micro-Themes' : `Select all (every ${subject} micro-theme)`;
+            themeSelect.appendChild(all);
+            list.forEach(t => {
                 const opt = document.createElement('option');
                 opt.value = t;
                 opt.textContent = t;
                 themeSelect.appendChild(opt);
             });
+            themeSelect.value = list.includes(prev) ? prev : 'ALL';   // keep the choice only if it belongs to this subject
         }
 
         function onExplorerSubjectChange() {
