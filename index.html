@@ -1295,6 +1295,7 @@
         let selectedFilePayload = null;
 
         window.onload = function() {
+            ['filter-exam', 'filter-year', 'filter-subject', 'filter-theme'].forEach(msInit);
             loadDatabase();
             loadNotes();
             loadDisplayPrefs();
@@ -1650,27 +1651,86 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
             reader.readAsText(file);
         }
 
+        // ===== MULTI-SELECT FILTERS (tick-boxes) for Exam, Year, Subject, Micro-Theme =====
+        window.MS = {};
+        function msGet(id) { return Array.from(window.MS[id] || []); }
+        function msSet(id, arr) { window.MS[id] = new Set(arr || []); msRefresh(id); }
+        function msLabel(id) {
+            const sel = document.getElementById(id), set = window.MS[id] || new Set();
+            if (!set.size) return sel.options[0] ? sel.options[0].textContent : 'All';
+            if (set.size === 1) { const o = Array.from(sel.options).find(x => x.value === Array.from(set)[0]); return o ? o.textContent : Array.from(set)[0]; }
+            return set.size + ' selected';
+        }
+        function msRefresh(id) {
+            const b = document.getElementById(id + '-msbtn'); if (!b) return;
+            b.querySelector('.ms-txt').textContent = msLabel(id);
+            b.classList.toggle('border-amber-500', (window.MS[id] || new Set()).size > 0);
+            const p = document.getElementById(id + '-mspanel'); if (p && !p.classList.contains('hidden')) msDrawList(id);
+        }
+        function msDrawList(id) {
+            const sel = document.getElementById(id), set = window.MS[id], p = document.getElementById(id + '-mspanel');
+            const q = (p.querySelector('.ms-q').value || '').toLowerCase().trim();
+            const opts = Array.from(sel.options);
+            const box = p.querySelector('.ms-list');
+            const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+            let h = `<label class="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-white/10 cursor-pointer font-semibold text-amber-300"><input type="checkbox" data-v="__ALL__" ${set.size ? '' : 'checked'}> ${esc(opts[0] ? opts[0].textContent : 'All')}</label>`;
+            h += opts.slice(1).filter(o => !q || o.textContent.toLowerCase().includes(q)).map(o => `<label class="flex items-center gap-2 px-2 py-1 rounded hover:bg-white/10 cursor-pointer"><input type="checkbox" data-v="${esc(o.value)}" ${set.has(o.value) ? 'checked' : ''}> <span>${esc(o.textContent)}</span></label>`).join('');
+            box.innerHTML = h;
+            p.querySelector('.ms-count').textContent = set.size ? set.size + ' ticked' : 'nothing ticked = all';
+        }
+        function msInit(id) {
+            const sel = document.getElementById(id); if (!sel || document.getElementById(id + '-msbtn')) return;
+            window.MS[id] = new Set();
+            sel.style.display = 'none';
+            const wrap = document.createElement('div'); wrap.className = 'relative';
+            wrap.innerHTML = `<button type="button" id="${id}-msbtn" class="w-full flex items-center justify-between gap-2 bg-black/30 border border-gray-600 rounded-lg px-3 py-2 text-xs text-gray-200 hover:border-amber-500"><span class="ms-txt truncate"></span><i class="fa-solid fa-chevron-down text-[10px] text-gray-400"></i></button>
+              <div id="${id}-mspanel" class="hidden absolute left-0 top-full mt-1 z-50 w-72 max-w-[90vw] bg-slate-900 border border-gray-600 rounded-lg shadow-2xl p-2 space-y-1.5 text-xs text-gray-200">
+                <input class="ms-q w-full bg-black/40 border border-gray-600 rounded px-2 py-1 text-xs" placeholder="Search in list...">
+                <div class="flex items-center justify-between text-[11px] text-gray-400"><span class="ms-count"></span><button type="button" class="ms-clear text-sky-300 hover:underline">Clear</button></div>
+                <div class="ms-list overflow-y-auto" style="max-height:18rem"></div></div>`;
+            sel.parentNode.insertBefore(wrap, sel.nextSibling);
+            const btn = wrap.querySelector('button'), panel = wrap.querySelector('#' + id + '-mspanel');
+            btn.onclick = e => {
+                e.stopPropagation();
+                const open = panel.classList.contains('hidden');
+                document.querySelectorAll('[id$="-mspanel"]').forEach(x => x.classList.add('hidden'));
+                if (open) { panel.classList.remove('hidden'); panel.querySelector('.ms-q').value = ''; msDrawList(id); panel.querySelector('.ms-q').focus(); }
+            };
+            panel.onclick = e => e.stopPropagation();
+            panel.querySelector('.ms-q').oninput = () => msDrawList(id);
+            panel.querySelector('.ms-clear').onclick = () => { window.MS[id].clear(); msRefresh(id); msChanged(id); };
+            panel.querySelector('.ms-list').onchange = e => {
+                const v = e.target.dataset.v, set = window.MS[id];
+                if (v === '__ALL__') set.clear(); else if (e.target.checked) set.add(v); else set.delete(v);
+                msRefresh(id); msChanged(id);
+            };
+            msRefresh(id);
+        }
+        function msChanged(id) { if (id === 'filter-subject') populateExplorerThemes(); applyFilters(); }
+        document.addEventListener('click', () => document.querySelectorAll('[id$="-mspanel"]').forEach(x => x.classList.add('hidden')));
+
         // EXPLORER FILTER ENGINE
         function populateExplorerThemes() {
-            const subject = document.getElementById('filter-subject').value;
+            const subjects = msGet('filter-subject');
+            const subject = subjects.length ? subjects[0] : 'ALL';
             const themeSelect = document.getElementById('filter-theme');
-            const prev = themeSelect.value;
+            const prev = msGet('filter-theme');
 
-            // Only the micro-themes of the chosen subject (taxonomy + themes already used by that subject's questions)
+            // Only the micro-themes of the chosen subject(s) (taxonomy + themes already used by those subjects' questions)
             let themesToDisplay = [];
-            if (subject === 'ALL') {
+            if (!subjects.length) {
                 Object.values(TAXONOMY).forEach(list => themesToDisplay.push(...list));
                 pyqDatabase.forEach(q => { if (q.theme) themesToDisplay.push(q.theme); });
             } else {
-                if (TAXONOMY[subject]) themesToDisplay.push(...TAXONOMY[subject]);
-                pyqDatabase.forEach(q => { if (q.theme && q.subject === subject) themesToDisplay.push(q.theme); });
+                subjects.forEach(sj => { if (TAXONOMY[sj]) themesToDisplay.push(...TAXONOMY[sj]); });
+                pyqDatabase.forEach(q => { if (q.theme && subjects.includes(q.subject)) themesToDisplay.push(q.theme); });
             }
             const list = Array.from(new Set(themesToDisplay)).sort();
 
             themeSelect.innerHTML = '';
             const all = document.createElement('option');
             all.value = 'ALL';
-            all.textContent = subject === 'ALL' ? 'All Micro-Themes' : `Select all (every ${subject} micro-theme)`;
+            all.textContent = !subjects.length ? 'All Micro-Themes' : subjects.length === 1 ? `Select all (every ${subject} micro-theme)` : `Select all (every micro-theme of ${subjects.length} subjects)`;
             themeSelect.appendChild(all);
             list.forEach(t => {
                 const opt = document.createElement('option');
@@ -1678,7 +1738,8 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
                 opt.textContent = t;
                 themeSelect.appendChild(opt);
             });
-            themeSelect.value = list.includes(prev) ? prev : 'ALL';   // keep the choice only if it belongs to this subject
+            window.MS['filter-theme'] = new Set(prev.filter(t => list.includes(t)));   // keep ticked themes only if they belong to the chosen subject(s)
+            msRefresh('filter-theme');
         }
 
         function onExplorerSubjectChange() {
@@ -1687,20 +1748,20 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
         }
 
         function applyFilters() {
-            const examFilter = document.getElementById('filter-exam').value;
-            const yearFilter = document.getElementById('filter-year').value;
-            const subFilter = document.getElementById('filter-subject').value;
-            const themeFilter = document.getElementById('filter-theme').value;
+            const examFilter = msGet('filter-exam');
+            const yearFilter = msGet('filter-year');
+            const subFilter = msGet('filter-subject');
+            const themeFilter = msGet('filter-theme');
             const pcsFilter = document.getElementById('filter-pcs').value;
             const searchKeyword = document.getElementById('filter-search').value.toLowerCase().trim();
 
             const pcsExams = ["BPSC", "UPPCS", "RAS", "MPPSC"];
 
             let filtered = pyqDatabase.filter(q => {
-                if (examFilter !== 'ALL' && q.exam !== examFilter) return false;
-                if (yearFilter !== 'ALL' && String(q.year) !== yearFilter) return false;
-                if (subFilter !== 'ALL' && q.subject !== subFilter) return false;
-                if (themeFilter !== 'ALL' && q.theme !== themeFilter) return false;
+                if (examFilter.length && !examFilter.includes(q.exam)) return false;
+                if (yearFilter.length && !yearFilter.includes(String(q.year))) return false;
+                if (subFilter.length && !subFilter.includes(q.subject)) return false;
+                if (themeFilter.length && !themeFilter.includes(q.theme)) return false;
 
                 // State PCS Filter
                 if (pcsFilter === 'NONE' && pcsExams.includes(q.exam)) return false;
@@ -1722,7 +1783,7 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
             window._lastFilteredIds = filtered.map(q => q.id);
             const _del = document.getElementById('btn-delete-shown');
             if (_del) {
-                const narrowed = (examFilter !== 'ALL' || yearFilter !== 'ALL' || subFilter !== 'ALL' || themeFilter !== 'ALL' || pcsFilter !== 'ALL' || searchKeyword || window._markFilter) && filtered.length > 0 && filtered.length < pyqDatabase.length;
+                const narrowed = (examFilter.length || yearFilter.length || subFilter.length || themeFilter.length || pcsFilter !== 'ALL' || searchKeyword || window._markFilter) && filtered.length > 0 && filtered.length < pyqDatabase.length;
                 _del.classList.toggle('hidden', !narrowed);
                 _del.style.display = narrowed ? 'flex' : '';
                 document.getElementById('btn-delete-shown-label').textContent = `Delete all ${filtered.length} shown`;
@@ -1731,9 +1792,7 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
         }
 
         function resetAllFilters() {
-            document.getElementById('filter-exam').value = 'ALL';
-            document.getElementById('filter-year').value = 'ALL';
-            document.getElementById('filter-subject').value = 'ALL';
+            msSet('filter-exam', []); msSet('filter-year', []); msSet('filter-subject', []); msSet('filter-theme', []);
             document.getElementById('filter-pcs').value = 'ALL';
             document.getElementById('filter-search').value = '';
             populateExplorerThemes();
@@ -1929,8 +1988,7 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
             const ids = (window._lastFilteredIds || []).slice();
             if (!ids.length) return;
             const parts = [];
-            const ex = document.getElementById('filter-exam').value, yr = document.getElementById('filter-year').value, sb = document.getElementById('filter-subject').value, th = document.getElementById('filter-theme').value;
-            if (ex !== 'ALL') parts.push(ex); if (yr !== 'ALL') parts.push(yr); if (sb !== 'ALL') parts.push(sb); if (th !== 'ALL') parts.push(th);
+            [msGet('filter-exam'), msGet('filter-year'), msGet('filter-subject'), msGet('filter-theme')].forEach(a => { if (a.length) parts.push(a.join(', ')); });
             const what = parts.length ? parts.join(' / ') : 'the current search';
             showPopup({ title: `Delete ${ids.length} questions?`, type: 'warn', html:
                 `<div>You are about to delete <b>all ${ids.length} questions currently shown</b> (${_escH(what)}). Their saved explanations will be deleted too.</div>
@@ -5230,17 +5288,21 @@ If reliable sources clearly disagree with the official key, keep the Answer as p
             } });
     }
     function resetKeepMark() {
-        ['filter-exam', 'filter-year', 'filter-subject', 'filter-pcs'].forEach(id => { const e = document.getElementById(id); if (e) e.value = 'ALL'; });
+        ['filter-pcs'].forEach(id => { const e = document.getElementById(id); if (e) e.value = 'ALL'; });
+        msSet('filter-exam', []); msSet('filter-year', []); msSet('filter-subject', []); msSet('filter-theme', []);
         document.getElementById('filter-search').value = '';
         populateExplorerThemes(); switchTab('explorer'); renderChips(); applyFilters();
     }
     function goToTheme(subject, theme) {
         window._markFilter = null;
-        ['filter-exam', 'filter-year', 'filter-pcs'].forEach(id => { const e = document.getElementById(id); if (e) e.value = 'ALL'; });
+        ['filter-pcs'].forEach(id => { const e = document.getElementById(id); if (e) e.value = 'ALL'; });
+        msSet('filter-exam', []); msSet('filter-year', []);
         document.getElementById('filter-search').value = '';
-        const sub = document.getElementById('filter-subject'); sub.value = subject; if (sub.value !== subject) sub.value = 'ALL';
+        const hasSub = Array.from(document.getElementById('filter-subject').options).some(o => o.value === subject);
+        msSet('filter-subject', hasSub ? [subject] : []);
         populateExplorerThemes();
-        const th = document.getElementById('filter-theme'); th.value = theme; if (th.value !== theme) th.value = 'ALL';
+        const hasTh = Array.from(document.getElementById('filter-theme').options).some(o => o.value === theme);
+        msSet('filter-theme', hasTh ? [theme] : []);
         switchTab('explorer'); renderChips(); applyFilters();
     }
 
