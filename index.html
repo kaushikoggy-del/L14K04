@@ -1801,6 +1801,8 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
                 _del.style.display = narrowed ? 'flex' : '';
                 document.getElementById('btn-delete-shown-label').textContent = `Delete all ${filtered.length} shown`;
             }
+            filtered = filtered.map((q, i) => [q, i]).sort((a, b) => (parseInt(b[0].year) || 0) - (parseInt(a[0].year) || 0) || a[1] - b[1]).map(x => x[0]);   // newest year first (2026 -> 1995), same-year order kept
+            window._lastFilteredIds = filtered.map(q => q.id);
             renderPYQList(filtered);
         }
 
