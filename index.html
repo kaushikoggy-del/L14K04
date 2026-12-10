@@ -4725,6 +4725,7 @@ If reliable sources clearly disagree with the official key, add a last line star
     };
     const keyCool = {}, keyQFails = {}, keyBadAt = {};   // keyBadAt: keys Google rejected (invalid / expired / blocked)
     const modelOk = {};   // per key: the model that last worked (tried first next time)
+    const busyN = {};   // model -> how many 'Google busy (503)' answers in a row; after 3 the model is skipped for 5 minutes so the next model is used straight away
     const deadModel = {};   // model -> time until it is skipped: Google answered 404 (model no longer served), so do not waste a call on it every time
     const isDead = m => (deadModel[m] || 0) > Date.now();
     let lastQuotaMsg = '', lastKeyErr = '', lastModelErr = '';   // what Google last said (shown in the status bar when every key is resting)
@@ -4766,8 +4767,8 @@ If reliable sources clearly disagree with the official key, add a last line star
             for (const useSearch of ((opts && opts.noSearch) ? [false] : needSearch ? [true] : [true, false])) {
                 for (const model of models) {
                     tried++;
-                    try { const out = await callOnce(key, model, q, useSearch, opts); keyQFails[key] = 0; modelOk[memKey] = model; out.model = model; out.provider = 'gemini'; return out; }
-                    catch (e) { last = e; if (e.kind === 'quota') { quotaN++; softN++; quotaAny = true; lastQuotaMsg = String(e.message || ''); continue; } if (e.kind === 'model') { softN++; lastModelErr = String(e.message || ''); if (/^404\b/.test(String(e.message || ''))) deadModel[model] = Date.now() + 6 * 3600000; continue; } if (e.kind !== 'key') lastHard = e; if (e.kind === 'key') { lastKeyErr = String(e.message || ''); keyBadAt[key] = Date.now(); if (!((keyCool[key] || 0) > Date.now())) keyCool[key] = Date.now() + 15 * 60000; break; } if (e.kind === 'busy' || e.kind === 'net') continue; }
+                    try { const out = await callOnce(key, model, q, useSearch, opts); busyN[model] = 0; keyQFails[key] = 0; modelOk[memKey] = model; out.model = model; out.provider = 'gemini'; return out; }
+                    catch (e) { last = e; if (e.kind === 'quota') { quotaN++; softN++; quotaAny = true; lastQuotaMsg = String(e.message || ''); continue; } if (e.kind === 'model') { softN++; lastModelErr = String(e.message || ''); if (/^404\b/.test(String(e.message || ''))) deadModel[model] = Date.now() + 6 * 3600000; continue; } if (e.kind !== 'key') lastHard = e; if (e.kind === 'key') { lastKeyErr = String(e.message || ''); keyBadAt[key] = Date.now(); if (!((keyCool[key] || 0) > Date.now())) keyCool[key] = Date.now() + 15 * 60000; break; } if (e.kind === 'busy') { busyN[model] = (busyN[model] || 0) + 1; if (busyN[model] >= 3) { deadModel[model] = Date.now() + 5 * 60000; busyN[model] = 0; } continue; } if (e.kind === 'net') continue; }
                 }
                 if (last && last.kind === 'key') break;
             }
