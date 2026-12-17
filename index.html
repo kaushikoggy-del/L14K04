@@ -5565,7 +5565,8 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
     window.enrMap = {};
     let idb = null, timer = null, running = false, backoff = 0, errs = 0, lastMsg = 'Starting soon...', lastSave = null;
     const skip = new Set(), fails = {};
-    const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const esc0 = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const esc = s => esc0(s).replace(/\(verify\)/gi, '<span style="background:#92400e;color:#fde68a;border-radius:4px;padding:0 4px;font-size:11px;font-weight:700">verify</span>');
     const isPaused = () => { try { return localStorage.getItem('enr_paused') !== '0'; } catch (e) { return true; } };   // paused by default; press Resume
     const hasX = q => !!(window.explMap && explMap[q.id]);
     const unvX = q => hasX(q) && !!(window.explIsUnverified && explIsUnverified(explMap[q.id]));
@@ -5578,12 +5579,12 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
     function put(rec) { enrMap[rec.id] = rec; if (!idb) return Promise.resolve(); return new Promise(res => { try { const tx = idb.transaction('e', 'readwrite'); tx.objectStore('e').put(rec); tx.oncomplete = res; tx.onerror = res; } catch (e) { res(); } }); }
 
     // ---------- Card box ----------
-    const HEADS = { TRAP: ['Examiner\'s trap', '#fcd34d'], ANCHORS: ['Core anchors - what UPSC can ask next', '#6ee7b7'], NEXT: ['One step ahead - the other options and neighbours', '#7dd3fc'], TWINS: ['Confusing twins', '#fda4af'], HOOK: ['10-second revision hook', '#c4b5fd'], TWIST: ['Likely twist next time', '#fdba74'] };
+    const HEADS = { TRAP: ['Examiner\'s trap', '#fcd34d'], ANCHORS: ['Core anchors - what UPSC can ask next', '#6ee7b7'], NEXT: ['One step ahead - the other options and neighbours', '#7dd3fc'], TWINS: ['Confusing twins', '#fda4af'], HOOK: ['10-second revision hook', '#c4b5fd'], TWIST: ['Likely twist next time', '#fdba74'], SRC: ['Sources the facts come from', '#9ca3af'] };
     const ul = items => `<ul style="list-style:disc;margin:3px 0 0 20px;padding:0">${items.map(i => `<li style="margin:2px 0">${i}</li>`).join('')}</ul>`;
     function fmt(text) {
         const secs = []; let cur = null;
         String(text || '').replace(/\r/g, '').split('\n').forEach(l => {
-            const m = l.match(/^\s*(TRAP|ANCHORS|NEXT|TWINS|HOOK|TWIST)\s*:\s*(.*)$/i);
+            const m = l.match(/^\s*(TRAP|ANCHORS|NEXT|TWINS|HOOK|TWIST|SRC)\s*:\s*(.*)$/i);
             if (m) { cur = { k: m[1].toUpperCase(), lines: [] }; secs.push(cur); if (m[2].trim()) cur.lines.push(m[2].trim()); }
             else if (l.trim()) { if (!cur) { cur = { k: '', lines: [] }; secs.push(cur); } cur.lines.push(l.trim()); }
         });
@@ -5614,10 +5615,17 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
         const l = sameTheme(q); if (!l.length) return '';
         return `<div style="margin-top:12px;padding-left:10px;border-left:3px solid #93c5fd"><div style="font-weight:700;color:#93c5fd;letter-spacing:.02em">Same micro-theme in other years (${l.length})</div>` + l.slice(0, 8).map(x => `<div style="margin-top:4px"><b>${esc(x.year)}</b> &ndash; ${esc(short(x.question, 130))}</div>`).join('') + (l.length > 8 ? `<div class="text-gray-500" style="margin-top:4px">+ ${l.length - 8} more (filter this micro-theme to see all)</div>` : '') + '</div>';
     }
+    function noteHtml(e) {
+        if (e.checked) return '<div class="text-[11px] text-emerald-300 pt-2">&#10003; You checked these facts against NCERT / standard books / PIB.</div>';
+        const how = e.model === 'chat-app' ? 'Written by Gemini chat' : 'Written by AI without web search';
+        const un = e.basis && e.basis !== 'verified' ? ' The explanation it was based on is also unverified.' : '';
+        return `<div class="text-[11px] text-amber-300 pt-2">${how}. Not yet checked by you. Items marked <b>verify</b> are uncertain; always cross-check names, dates and numbers with NCERT / standard books / PIB before relying on them.${un}</div>`;
+    }
+    window.enrCheck = async function (id) { const e = enrMap[id]; if (!e) return; await put({ ...e, checked: !e.checked, ts: e.ts }); refreshBox(id); };
     window.enrBoxHtml = function (q) {
         const e = enrMap[q.id];
         let inner;
-        if (e) inner = fmt(e.text) + themeHtml(q) + (e.basis && e.basis !== 'verified' ? `<div class="text-[10px] text-amber-300 pt-1">${e.basis === 'none' ? 'Written before an explanation existed.' : 'Written from an unverified explanation.'} Facts here are from the AI's own knowledge (no web search): cross-check important ones.</div>` : '<div class="text-[10px] text-gray-500 pt-1">Written without web search: cross-check important facts.</div>') + `<div class="pt-1"><button type="button" onclick="enrRegen('${q.id}')" class="text-gray-500 hover:text-gray-300 underline">Regenerate</button> <button type="button" onclick="enrEdit('${q.id}')" class="text-gray-500 hover:text-gray-300 underline ml-2">Edit</button> <button type="button" onclick="enrAsk('${q.id}')" class="text-sky-400 hover:text-sky-300 underline ml-2">Ask Gemini</button> <button type="button" onclick="enrPaste('${q.id}')" class="text-emerald-400 hover:text-emerald-300 underline ml-2">Paste enrichment</button></div>`;
+        if (e) inner = fmt(e.text) + themeHtml(q) + noteHtml(e) + `<div class="pt-1"><button type="button" onclick="enrRegen('${q.id}')" class="text-gray-500 hover:text-gray-300 underline">Regenerate</button> <button type="button" onclick="enrEdit('${q.id}')" class="text-gray-500 hover:text-gray-300 underline ml-2">Edit</button> <button type="button" onclick="enrAsk('${q.id}')" class="text-sky-400 hover:text-sky-300 underline ml-2">Ask Gemini</button> <button type="button" onclick="enrPaste('${q.id}')" class="text-emerald-400 hover:text-emerald-300 underline ml-2">Paste enrichment</button> <button type="button" onclick="enrCheck('${q.id}')" class="text-gray-300 hover:text-white underline ml-2">${e.checked ? 'Unmark checked' : 'Mark as checked by me'}</button></div>`;
         else if (eligible(q) && !/^Pending deep AI enrichment/i.test(q.peripheralKnowledge || 'Pending deep AI enrichment.')) inner = esc(q.peripheralKnowledge) + themeHtml(q);
         else if (eligible(q)) inner = `<div class="text-amber-300">Deep enrichment not written yet.</div>` + themeHtml(q) + `<div class="pt-1"><button type="button" onclick="enrNow('${q.id}')" class="px-2 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-bold">Continue: enrich this question now</button> <button type="button" onclick="enrAsk('${q.id}')" class="px-2 py-1 rounded bg-sky-700 hover:bg-sky-600 text-white font-bold ml-1">Ask Gemini (opens chat)</button> <button type="button" onclick="enrPaste('${q.id}')" class="px-2 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-bold ml-1">Paste enrichment</button> <button type="button" onclick="enrResume()" class="px-2 py-1 rounded border border-gray-600 text-gray-300 hover:text-white ml-1">${isPaused() ? 'Start background enrichment (2026 &rarr; 1995)' : 'Background enrichment is running'}</button></div>`;
         else inner = esc(q.peripheralKnowledge || '');
@@ -5629,7 +5637,7 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
     window.enrResume = function () { try { localStorage.setItem('enr_paused', '0'); } catch (e) {} bar(); kick(300); document.querySelectorAll('[id^="enr-"]').forEach(el => { const id = el.id.slice(4), qq = pyqDatabase.find(x => x.id === id); if (qq && !enrMap[id]) el.outerHTML = enrBoxHtml(qq); }); };
     window.enrEdit = function (id) {
         const e = enrMap[id] || { id, text: '' };
-        showPopup({ title: 'Edit deep enrichment', type: 'info', html: `<textarea id="enr-ta" rows="14" style="width:100%;background:#000;color:#e5e7eb;border:1px solid #4b5563;border-radius:8px;padding:8px;font-size:13px;">${esc(e.text)}</textarea><button id="enr-save" class="mt-2 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold">Save</button>`,
+        showPopup({ title: 'Edit deep enrichment', type: 'info', html: `<textarea id="enr-ta" rows="14" style="width:100%;background:#000;color:#e5e7eb;border:1px solid #4b5563;border-radius:8px;padding:8px;font-size:13px;">${esc0(e.text)}</textarea><button id="enr-save" class="mt-2 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold">Save</button>`,
             onOpen: (b, close) => { b.querySelector('#enr-save').onclick = async () => { const t = b.querySelector('#enr-ta').value.trim(); if (!t) return; await put({ ...e, id, text: t, edited: true, ts: Date.now() }); refreshBox(id); bar(); close(); }; } });
     };
 
@@ -5654,7 +5662,7 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
     TWINS: 1-2 lines "- X vs Y: the one-sentence difference students must remember" for look-alike names / terms / places mixed up under exam pressure.
     HOOK: one short mnemonic or trigger line that is useful in a 3-second scan (no forced wordplay).
     TWIST: one line: how UPSC could ask this topic again in a changed form, and what the trap in it would be.
-    Only state facts you are sure about; if unsure, leave that line out rather than guess.`;
+    SRC: one line naming the sources the facts above come from. Use ONLY facts that UPSC accepts as authentic: NCERT textbooks (class + book), standard UPSC books (e.g. Spectrum, Laxmikanth, Nitin Singhania, Shankar IAS, Majid Husain, Ramesh Singh), PIB and government websites (Ministry sites, Census, RBI, ASI, UNESCO), the Constitution / Acts, and reputed newspapers (The Hindu, Indian Express). Search the web for these if you can. If you cannot support a fact from such a source with certainty, either leave it out or add "(verify)" at the end of that line. Never invent names, dates or numbers.`;
     function buildPrompt(q) {
         const L = ['A', 'B', 'C', 'D'], ki = L.indexOf(String(q.officialKey || '').toUpperCase());
         const ex = window.explMap && explMap[q.id] && explMap[q.id].text || '', el = window.elimMap && elimMap[q.id] && elimMap[q.id].text || '';
@@ -5731,7 +5739,7 @@ For EACH question:
 ${SECTIONS}
 
 ${plain ? `OUTPUT FORMAT: reply with ONLY the six sections (TRAP, ANCHORS, NEXT, TWINS, HOOK, TWIST) as plain text, exactly as described, no preamble, no markdown symbols such as ** or #.` : `OUTPUT FORMAT (very important): reply with ONLY one JSON array inside a single \`\`\`json code block, nothing before or after it, with exactly ${batch.length} objects, in this form:
-[{"n": 1, "text": "TRAP: ...\\nANCHORS:\\n- ...\\nNEXT:\\n- ...\\nTWINS:\\n- ...\\nHOOK: ...\\nTWIST: ..."}, {"n": 2, "text": "..."}]
+[{"n": 1, "text": "TRAP: ...\\nANCHORS:\\n- ...\\nNEXT:\\n- ...\\nTWINS:\\n- ...\\nHOOK: ...\\nTWIST: ...\\nSRC: ..."}, {"n": 2, "text": "..."}]
 "n" is the question number below. Inside "text" use \\n for new lines and avoid double quotes (use single quotes). No markdown symbols such as ** inside the text.`}
 
 ${blocks}`;
@@ -5743,7 +5751,7 @@ ${blocks}`;
         try { localStorage.setItem('enr_batch_ids', JSON.stringify(batch.map(q => q.id))); } catch (e) {}
         const p = chatPrompt(batch), ok = await copyText(p);
         if (ok) toast(`Prompt copied: ${batch.length} questions (${batch[0].year}${batch[batch.length - 1].year !== batch[0].year ? ' - ' + batch[batch.length - 1].year : ''}). Paste it into Gemini, copy the answer, then press "Paste & save".`);
-        else showPopup({ title: 'Copy this prompt', type: 'info', html: `<div class="text-xs mb-2">The browser blocked automatic copy. Select all and copy:</div><textarea readonly rows="14" style="width:100%;background:#000;color:#e5e7eb;border:1px solid #4b5563;border-radius:8px;padding:8px;font-size:12px;" onfocus="this.select()">${esc(p)}</textarea>` });
+        else showPopup({ title: 'Copy this prompt', type: 'info', html: `<div class="text-xs mb-2">The browser blocked automatic copy. Select all and copy:</div><textarea readonly rows="14" style="width:100%;background:#000;color:#e5e7eb;border:1px solid #4b5563;border-radius:8px;padding:8px;font-size:12px;" onfocus="this.select()">${esc0(p)}</textarea>` });
         return ok;
     };
     function lenientItems(s) {   // salvage complete {"n":..,"text":".."} items even when the JSON is broken (raw line breaks, inner quotes, cut-off end)
@@ -5771,7 +5779,7 @@ ${blocks}`;
     }
     function normText(t) {
         t = String(t || '').replace(/\\n/g, '\n').replace(/\*\*/g, '').replace(/\r/g, '');
-        t = t.replace(/^[ \t]*[-*#>•]*[ \t]*(TRAP|ANCHORS|NEXT|TWINS|HOOK|TWIST)[ \t]*:[ \t]*/gim, (m0, k) => k.toUpperCase() + ': ');   // "- Trap :" / "## TWIST:" -> "TRAP: "
+        t = t.replace(/^[ \t]*[-*#>•]*[ \t]*(TRAP|ANCHORS|NEXT|TWINS|HOOK|TWIST|SRC)[ \t]*:[ \t]*/gim, (m0, k) => k.toUpperCase() + ': ');   // "- Trap :" / "## TWIST:" -> "TRAP: "
         return t.replace(/^[ \t]*\*[ \t]+/gm, '- ').trim();
     }
     async function savePasted(raw) {
