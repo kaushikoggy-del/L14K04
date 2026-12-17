@@ -5563,7 +5563,7 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
 (function () {
     const DELAY_MS = 5000, MAX_BACKOFF = 15 * 60 * 1000;
     window.enrMap = {};
-    let idb = null, timer = null, running = false, backoff = 0, errs = 0, lastMsg = 'Starting soon...';
+    let idb = null, timer = null, running = false, backoff = 0, errs = 0, lastMsg = 'Starting soon...', lastSave = null;
     const skip = new Set(), fails = {};
     const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     const isPaused = () => { try { return localStorage.getItem('enr_paused') !== '0'; } catch (e) { return true; } };   // paused by default; press Resume
@@ -5674,14 +5674,14 @@ Only state facts you are sure about; if unsure, leave the bullet out rather than
         const el = document.getElementById('enr-status-bar'); if (!el) return;
         const all = pyqDatabase.filter(eligible), done = all.filter(q => enrMap[q.id]).length, paused = isPaused();
         const yrs = all.map(q => Number(q.year)).filter(y => y > 0), top = yrs.length ? Math.max(...yrs) : '', low = yrs.length ? Math.min(...yrs) : '';
-        el.innerHTML = `<span><i class="fa-solid fa-layer-group text-amber-300"></i> Deep enrichment (${low || ''}-${top || ''}, newest first): <b class="text-amber-300">${done}</b> / ${all.length}</span><span class="text-gray-500">${esc(paused ? 'Paused' : lastMsg)}</span><span class="flex gap-3"><button type="button" onclick="enrTogglePause()" class="text-amber-300 hover:underline">${paused ? 'Resume' : 'Pause'}</button><button type="button" onclick="enrExport()" class="text-gray-300 hover:underline">Export</button><button type="button" onclick="document.getElementById('enr-import-input').click()" class="text-gray-300 hover:underline">Import</button></span><span class="w-full flex flex-wrap items-center gap-3 pt-2 mt-1 border-t border-amber-500/20"><span class="text-amber-200 font-semibold">Use Gemini Pro / any chat app (no API key):</span><label class="flex items-center gap-1 text-gray-400">Batch <select onchange="enrSetBatch(this.value)" class="bg-black/40 border border-gray-600 rounded px-1 py-0.5 text-gray-200">${[5, 10, 20, 30].map(n => `<option value="${n}" ${n === batchSize() ? 'selected' : ''}>${n}</option>`).join('')}</select> questions</label><button type="button" onclick="enrCopyBatch()" style="background:#d97706;color:#fff" class="px-2 py-1 rounded hover:opacity-90 font-bold">1. Copy next batch prompt</button><button type="button" onclick="enrPasteSave()" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">2. Paste &amp; save answer</button><span class="text-gray-500">Paste the prompt in Gemini, copy its answer, then press 2. Press 1 again whenever you want the next batch.</span></span>`;
+        el.innerHTML = `<span><i class="fa-solid fa-layer-group text-amber-300"></i> Deep enrichment (${low || ''}-${top || ''}, newest first): <b class="text-amber-300">${done}</b> / ${all.length}</span><span class="text-gray-500">${esc(paused ? 'Paused' : lastMsg)}</span><span class="flex gap-3"><button type="button" onclick="enrTogglePause()" class="text-amber-300 hover:underline">${paused ? 'Resume' : 'Pause'}</button><button type="button" onclick="enrExport()" class="text-gray-300 hover:underline">Export</button><button type="button" onclick="document.getElementById('enr-import-input').click()" class="text-gray-300 hover:underline">Import</button></span><span class="w-full flex flex-wrap items-center gap-3 pt-2 mt-1 border-t border-amber-500/20"><span class="text-amber-200 font-semibold">Use Gemini Pro / any chat app (no API key):</span><label class="flex items-center gap-1 text-gray-400">Batch <select onchange="enrSetBatch(this.value)" class="bg-black/40 border border-gray-600 rounded px-1 py-0.5 text-gray-200">${[5, 10, 20, 30].map(n => `<option value="${n}" ${n === batchSize() ? 'selected' : ''}>${n}</option>`).join('')}</select> questions</label><button type="button" onclick="enrCopyBatch()" style="background:#d97706;color:#fff" class="px-2 py-1 rounded hover:opacity-90 font-bold">1. Copy next batch prompt</button><button type="button" onclick="enrPasteSave()" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">2. Paste &amp; save answer</button>${lastSave ? `<span class="w-full ${lastSave.saved ? 'text-emerald-300' : 'text-rose-300'} font-semibold">${lastSave.saved ? '\u2713' : '\u2717'} Last paste (${new Date(lastSave.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}): ${lastSave.saved} of ${lastSave.total} saved${lastSave.missing && lastSave.missing.length ? '; missing question no. ' + lastSave.missing.join(', ') : ''}.</span>` : ''}<span class="text-gray-500">Paste the prompt in Gemini, copy its answer, then press 2. Press 1 again whenever you want the next batch.</span></span>`;
     }
     // ---------- Chat-app mode: copy a batch prompt -> paste into Gemini Pro / any chat -> "Paste & save" ----------
     const batchSize = () => { let n = 20; try { n = parseInt(localStorage.getItem('enr_batch') || '20', 10); } catch (e) {} return [5, 10, 20, 30].includes(n) ? n : 20; };
     window.enrSetBatch = function (v) { try { localStorage.setItem('enr_batch', String(v)); } catch (e) {} };
     function toast(msg, bad) {
-        let t = document.getElementById('enr-toast'); if (!t) { t = document.createElement('div'); t.id = 'enr-toast'; t.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;max-width:420px;padding:10px 14px;border-radius:10px;font:13px sans-serif;color:#fff;box-shadow:0 6px 24px rgba(0,0,0,.5)'; document.body.appendChild(t); }
-        t.style.background = bad ? '#9f1239' : '#047857'; t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = 'none'; }, 6000);
+        let t = document.getElementById('enr-toast'); if (!t) { t = document.createElement('div'); t.id = 'enr-toast'; t.onclick = () => { t.style.display = 'none'; }; t.style.cssText = 'position:fixed;left:50%;top:84px;transform:translateX(-50%);z-index:99999;max-width:min(560px,92vw);padding:14px 20px;border-radius:12px;font:600 15px sans-serif;color:#fff;box-shadow:0 10px 40px rgba(0,0,0,.6);cursor:pointer;text-align:center'; document.body.appendChild(t); }
+        t.style.background = bad ? '#be123c' : '#047857'; t.textContent = (bad ? '' : '\u2713 ') + msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = 'none'; }, 12000);
     }
     function pickBatch(n) {
         const cand = pyqDatabase.filter(q => eligible(q) && !enrMap[q.id]).map((q, i) => [q, i]).sort((a, b) => (Number(b[0].year) - Number(a[0].year)) || (a[1] - b[1])).map(x => x[0]);
@@ -5731,20 +5731,39 @@ ${blocks}`;
         else showPopup({ title: 'Copy this prompt', type: 'info', html: `<div class="text-xs mb-2">The browser blocked automatic copy. Select all and copy:</div><textarea readonly rows="14" style="width:100%;background:#000;color:#e5e7eb;border:1px solid #4b5563;border-radius:8px;padding:8px;font-size:12px;" onfocus="this.select()">${esc(p)}</textarea>` });
         return ok;
     };
+    function lenientItems(s) {   // salvage complete {"n":..,"text":".."} items even when the JSON is broken (raw line breaks, inner quotes, cut-off end)
+        const out = [], rx = /\{\s*"n"\s*:\s*"?(\d+)"?\s*,\s*"text"\s*:\s*"([\s\S]*?)"\s*\}(?=\s*,|\s*\]|\s*$|\s*\{)/g; let m;
+        while ((m = rx.exec(s))) out.push({ n: parseInt(m[1], 10), text: m[2].replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\t/g, ' ') });
+        return out;
+    }
+    function parseChunk(s) {
+        const a = s.indexOf('['), b = s.lastIndexOf(']');
+        if (a >= 0 && b > a) {
+            const j = s.slice(a, b + 1);
+            try { const arr = JSON.parse(j); if (Array.isArray(arr)) return arr; } catch (e) {}
+            try { const arr = JSON.parse(j.replace(/[\u201C\u201D]/g, '"').replace(/,\s*([\]}])/g, '$1')); if (Array.isArray(arr)) return arr; } catch (e) {}
+        }
+        return lenientItems(s);
+    }
     function parseAnswer(raw) {
-        let s = String(raw || '').replace(/^\uFEFF/, '');
-        const f = s.match(/```(?:json)?\s*([\s\S]*?)```/i); if (f && f[1].includes('[')) s = f[1];
-        const a = s.indexOf('['), b = s.lastIndexOf(']'); if (a < 0 || b <= a) throw new Error('no JSON list found');
-        s = s.slice(a, b + 1);
-        let arr; try { arr = JSON.parse(s); } catch (e) { arr = JSON.parse(s.replace(/[\u201C\u201D]/g, '"').replace(/,\s*([\]}])/g, '$1').replace(/\r?\n(?=[^"]*"\s*[,}\]])/g, '\\n')); }
-        if (!Array.isArray(arr)) throw new Error('not a list');
-        return arr;
+        const s = String(raw || '').replace(/^\uFEFF/, '').replace(/[\u201C\u201D]/g, '"');
+        const blocks = [...s.matchAll(/```[a-z]*\s*([\s\S]*?)```/gi)].map(m => m[1]).filter(x => x.includes('"n"') || x.includes('['));
+        let items = [];
+        if (blocks.length) blocks.forEach(bl => { items = items.concat(parseChunk(bl)); });   // Gemini sometimes splits a long answer into several code blocks
+        if (!items.length) items = parseChunk(s);
+        if (!items.length) throw new Error('no JSON list found');
+        return items;
+    }
+    function normText(t) {
+        t = String(t || '').replace(/\\n/g, '\n').replace(/\*\*/g, '').replace(/\r/g, '');
+        t = t.replace(/^[ \t]*[-*#>•]*[ \t]*(TRAP|ANCHORS|NEXT|TWINS|HOOK|TWIST)[ \t]*:[ \t]*/gim, (m0, k) => k.toUpperCase() + ': ');   // "- Trap :" / "## TWIST:" -> "TRAP: "
+        return t.replace(/^[ \t]*\*[ \t]+/gm, '- ').trim();
     }
     async function savePasted(raw) {
         let ids = []; try { ids = JSON.parse(localStorage.getItem('enr_batch_ids') || '[]'); } catch (e) {}
         const arr = parseAnswer(raw), saved = [], bad = [];
         for (const it of arr) {
-            const n = parseInt(it && (it.n ?? it.number ?? it.id), 10), id = ids[n - 1], text = String(it && it.text || '').replace(/\*\*/g, '').replace(/\\n/g, '\n').trim();
+            const n = parseInt(it && (it.n ?? it.number ?? it.id), 10), id = ids[n - 1], text = normText(it && it.text);
             const q = id && pyqDatabase.find(x => x.id === id);
             if (!q || text.length < 40 || !/TRAP\s*:/i.test(text) || !/ANCHORS\s*:/i.test(text)) { bad.push(n || '?'); continue; }
             await put({ id: q.id, text, model: 'chat-app', basis: basisOf(q), ts: Date.now() }); refreshBox(q.id); saved.push(n);
@@ -5754,6 +5773,7 @@ ${blocks}`;
         return { saved: saved.length, missing, bad, total: ids.length };
     }
     function reportAndNext(r) {
+        lastSave = { ts: Date.now(), saved: r.saved, total: r.total, missing: r.missing }; bar();
         if (r.saved && !r.missing.length) { toast(`Saved ${r.saved} of ${r.total}. Press "1. Copy next batch prompt" whenever you are ready for the next batch.`); }
         else if (r.saved) toast(`Saved ${r.saved} of ${r.total}. Missing question number${r.missing.length > 1 ? 's' : ''}: ${r.missing.join(', ')}. They will come again in the next batch (press "1. Copy next batch prompt" when ready).`, true);
         else toast('Nothing saved: the answer did not match the prompt. Check that Gemini replied with the JSON list.', true);
@@ -5775,9 +5795,9 @@ ${blocks}`;
     };
     async function saveOne(id, raw) {
         const q = pyqDatabase.find(x => x.id === id); if (!q) return false;
-        let t = String(raw || '').replace(/\*\*/g, '').trim();
+        let t = String(raw || '').trim();
         if (/^\s*(```|\[)/.test(t)) { try { const a = parseAnswer(t); if (a[0] && a[0].text) t = String(a[0].text).replace(/\\n/g, '\n').replace(/\*\*/g, '').trim(); } catch (e) {} }
-        t = t.replace(/^```\w*\s*|\s*```$/g, '').trim();
+        t = normText(t.replace(/^```\w*\s*|\s*```$/g, ''));
         if (t.length < 40 || !/TRAP\s*:/i.test(t)) return false;
         await put({ id, text: t, model: 'chat-app', basis: basisOf(q), edited: true, ts: Date.now() }); refreshBox(id); bar(); return true;
     }
