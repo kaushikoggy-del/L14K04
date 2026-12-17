@@ -5717,12 +5717,13 @@ ${SECTIONS}`;
         t.style.background = bad ? '#be123c' : '#047857'; t.textContent = (bad ? '' : '\u2713 ') + msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = 'none'; }, 12000);
     }
     function pickBatch(n) {
+        // strictly newest year first (2026, then 2025, ...); inside one year the questions of a micro-theme stay together
         const cand = pyqDatabase.filter(q => eligible(q) && needs(q)).map((q, i) => [q, i]).sort((a, b) => (Number(b[0].year) - Number(a[0].year)) || (a[1] - b[1])).map(x => x[0]);
         const out = [], used = new Set();
         for (const q of cand) {
             if (out.length >= n) break; if (used.has(q.id)) continue;
             out.push(q); used.add(q.id);
-            if (q.theme) for (const r of cand) { if (out.length >= n) break; if (!used.has(r.id) && r.theme === q.theme && r.subject === q.subject) { out.push(r); used.add(r.id); } }   // keep one micro-theme together
+            if (q.theme) for (const r of cand) { if (out.length >= n) break; if (!used.has(r.id) && r.year === q.year && r.theme === q.theme && r.subject === q.subject) { out.push(r); used.add(r.id); } }
         }
         return out;
     }
