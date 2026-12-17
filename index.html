@@ -5420,6 +5420,10 @@ If reliable sources clearly disagree with the official key, keep the Answer as p
         return `<div id="elim-${q.id}" class="text-gray-300 leading-relaxed font-pyq-text text-xs space-y-0.5">${inner}</div>`;
     };
     function refreshBox(id) { const el = document.getElementById('elim-' + id); const q = pyqDatabase.find(x => x.id === id); if (el && q) el.outerHTML = elimBoxHtml(q); }
+    // cards drawn before the saved analyses finished loading (or while the writer was running) still say "Being prepared": refresh them as soon as the text exists
+    function fixShownBoxes() {
+        document.querySelectorAll('div[id^="elim-"]').forEach(el => { const id = el.id.slice(5); if (elimMap[id] && /Being prepared/.test(el.textContent)) refreshBox(id); });
+    }
     window.elimInvalidate = function (id) {
         delete elimMap[id]; delete fails[id]; skip.delete(id);
         if (idb) { try { idb.transaction('e', 'readwrite').objectStore('e').delete(id); } catch (e) {} }
@@ -5553,7 +5557,7 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
     document.addEventListener('DOMContentLoaded', async () => {
         const inp = document.getElementById('elim-import-input');
         if (inp) inp.addEventListener('change', ev => { const f = ev.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = async () => { try { let n = 0; for (const x of JSON.parse(r.result)) if (x && x.id && x.text) { await put(x); n++; } bar(); showPopup({ title: 'Imported', type: 'ok', html: `<div>Imported ${n} items.</div>` }); } catch (e) { showErrorPopup('Could not import', e.message); } }; r.readAsText(f); ev.target.value = ''; });
-        await loadAll(); bar(); setInterval(bar, 15000); kick(30000);
+        await loadAll(); fixShownBoxes(); bar(); setInterval(() => { fixShownBoxes(); bar(); }, 15000); kick(30000);
     });
 })();
 </script>
