@@ -5705,10 +5705,10 @@ ${SECTIONS}`;
     function kick(ms) { clearTimeout(timer); timer = setTimeout(tick, ms); }
     function bar() {
         const el = document.getElementById('enr-status-bar'); if (!el) return;
-        if (document.activeElement && document.activeElement.id === 'enr-batch-n') return;   // do not redraw while the number is being typed
+        if (document.activeElement && (document.activeElement.id === 'enr-batch-n' || document.activeElement.id === 'enr-subject')) return;   // do not redraw while the number is typed or the subject list is open
         const all = pyqDatabase.filter(eligible), done = all.filter(q => enrMap[q.id] && (enrMap[q.id].v || 1) >= 2 || enrMap[q.id] && enrMap[q.id].edited).length, paused = isPaused();
         const yrs = all.map(q => Number(q.year)).filter(y => y > 0), top = yrs.length ? Math.max(...yrs) : '', low = yrs.length ? Math.min(...yrs) : '';
-        el.innerHTML = `<span><i class="fa-solid fa-layer-group text-amber-300"></i> Deep enrichment (${low || ''}-${top || ''}, newest first): <b class="text-amber-300">${done}</b> / ${all.length}</span><span class="text-gray-500">${esc(paused ? 'Paused' : lastMsg)}</span><span class="flex gap-3"><button type="button" onclick="enrTogglePause()" class="text-amber-300 hover:underline">${paused ? 'Resume' : 'Pause'}</button><button type="button" onclick="enrExport()" class="text-gray-300 hover:underline">Export</button><button type="button" onclick="document.getElementById('enr-import-input').click()" class="text-gray-300 hover:underline">Import</button><button type="button" onclick="enrClearAll()" class="text-rose-400 hover:underline">Delete all</button></span><span class="w-full flex flex-wrap items-center gap-3 pt-2 mt-1 border-t border-amber-500/20"><span class="text-amber-200 font-semibold">Use Gemini Pro / any chat app (no API key):</span><label class="flex items-center gap-1 text-gray-400">Batch <input id="enr-batch-n" type="number" min="1" max="50" step="1" value="${batchSize()}" onchange="enrSetBatch(this.value)" onkeydown="event.stopPropagation()" class="w-16 bg-black/40 border border-gray-600 rounded px-2 py-0.5 text-gray-200 text-center"> questions <span class="text-gray-600">(1-50)</span></label><button type="button" onclick="enrCopyBatch()" style="background:#d97706;color:#fff" class="px-2 py-1 rounded hover:opacity-90 font-bold">1. Copy next batch prompt</button><button type="button" onclick="enrPasteSave()" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">2. Paste &amp; save answer</button>${lastSave ? `<span class="w-full ${lastSave.saved ? 'text-emerald-300' : 'text-rose-300'} font-semibold">${lastSave.saved ? '\u2713' : '\u2717'} Last paste (${new Date(lastSave.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}): ${lastSave.saved} of ${lastSave.total} saved${lastSave.missing && lastSave.missing.length ? '; missing question no. ' + lastSave.missing.join(', ') : ''}.</span>` : ''}<span class="text-gray-500">Paste the prompt in Gemini, copy its answer, then press 2. Press 1 again whenever you want the next batch.</span></span>`;
+        el.innerHTML = `<span><i class="fa-solid fa-layer-group text-amber-300"></i> Deep enrichment (${low || ''}-${top || ''}, newest first): <b class="text-amber-300">${done}</b> / ${all.length}</span><span class="text-gray-500">${esc(paused ? 'Paused' : lastMsg)}</span><span class="flex gap-3"><button type="button" onclick="enrTogglePause()" class="text-amber-300 hover:underline">${paused ? 'Resume' : 'Pause'}</button><button type="button" onclick="enrExport()" class="text-gray-300 hover:underline">Export</button><button type="button" onclick="document.getElementById('enr-import-input').click()" class="text-gray-300 hover:underline">Import</button><button type="button" onclick="enrClearAll()" class="text-rose-400 hover:underline">Delete all</button></span><span class="w-full flex flex-wrap items-center gap-3 pt-2 mt-1 border-t border-amber-500/20"><span class="text-amber-200 font-semibold">Use Gemini Pro / any chat app (no API key):</span><label class="flex items-center gap-1 text-gray-400">Subject <select id="enr-subject" onchange="enrSetSubject(this.value)" style="max-width:19rem" class="bg-black/40 border border-gray-600 rounded px-2 py-0.5 text-gray-200">${subjectOptions()}</select></label><label class="flex items-center gap-1 text-gray-400">Batch <input id="enr-batch-n" type="number" min="1" max="50" step="1" value="${batchSize()}" onchange="enrSetBatch(this.value)" onkeydown="event.stopPropagation()" class="w-16 bg-black/40 border border-gray-600 rounded px-2 py-0.5 text-gray-200 text-center"> questions <span class="text-gray-600">(1-50)</span></label><button type="button" onclick="enrCopyBatch()" style="background:#d97706;color:#fff" class="px-2 py-1 rounded hover:opacity-90 font-bold">1. Copy next batch prompt</button><button type="button" onclick="enrPasteSave()" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">2. Paste &amp; save answer</button>${lastSave ? `<span class="w-full ${lastSave.saved ? 'text-emerald-300' : 'text-rose-300'} font-semibold">${lastSave.saved ? '\u2713' : '\u2717'} Last paste (${new Date(lastSave.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}): ${lastSave.saved} of ${lastSave.total} saved${lastSave.missing && lastSave.missing.length ? '; missing question no. ' + lastSave.missing.join(', ') : ''}.</span>` : ''}<span class="text-gray-500">Paste the prompt in Gemini, copy its answer, then press 2. Press 1 again whenever you want the next batch.</span></span>`;
     }
     // ---------- Chat-app mode: copy a batch prompt -> paste into Gemini Pro / any chat -> "Paste & save" ----------
     const clampN = v => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.max(1, Math.min(50, n)) : 20; };
@@ -5718,7 +5718,34 @@ ${SECTIONS}`;
         let t = document.getElementById('enr-toast'); if (!t) { t = document.createElement('div'); t.id = 'enr-toast'; t.onclick = () => { t.style.display = 'none'; }; t.style.cssText = 'position:fixed;left:50%;top:84px;transform:translateX(-50%);z-index:99999;max-width:min(560px,92vw);padding:14px 20px;border-radius:12px;font:600 15px sans-serif;color:#fff;box-shadow:0 10px 40px rgba(0,0,0,.6);cursor:pointer;text-align:center'; document.body.appendChild(t); }
         t.style.background = bad ? '#be123c' : '#047857'; t.textContent = (bad ? '' : '\u2713 ') + msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = 'none'; }, 12000);
     }
+    // ---------- Subject-wise batches: e.g. finish all of History first, then the next subject ----------
+    const SUBJ_GROUPS = [['History (Ancient & Medieval + Modern)', ['Ancient & Medieval', 'Modern History']], ['History + Arts & Culture', ['Ancient & Medieval', 'Modern History', 'Arts & Culture']]];
+    const subjectChoice = () => { let v = 'ALL'; try { v = localStorage.getItem('enr_subject') || 'ALL'; } catch (e) {} return v; };
+    function subjectList(v) {   // the subjects behind a choice (null = every subject)
+        if (v.indexOf('G:') === 0) { const g = SUBJ_GROUPS[Number(v.slice(2))]; return g ? g[1] : null; }
+        if (v.indexOf('S:') === 0) return [v.slice(2)];
+        return null;
+    }
+    const subjectLabel = v => v.indexOf('G:') === 0 ? ((SUBJ_GROUPS[Number(v.slice(2))] || ['subject'])[0]) : v.indexOf('S:') === 0 ? v.slice(2) : 'all subjects';
+    window.enrSetSubject = function (v) { try { localStorage.setItem('enr_subject', v); } catch (e) {} bar(); };
+    function subjectOptions() {
+        const cur = subjectChoice(), stat = {};
+        pyqDatabase.forEach(q => { if (!eligible(q)) return; const sb = q.subject || 'Miscellaneous'; const o = stat[sb] = stat[sb] || { t: 0, l: 0 }; o.t++; if (needs(q)) o.l++; });
+        const sum = subs => subs.reduce((a, sb) => { const o = stat[sb]; return o ? [a[0] + o.t, a[1] + o.l] : a; }, [0, 0]);
+        const lab = (name, tl) => `${name} - ${tl[1]} left of ${tl[0]}`;
+        let h = `<option value="ALL" ${cur === 'ALL' ? 'selected' : ''}>${esc(lab('All subjects (newest year first)', sum(Object.keys(stat))))}</option>`;
+        SUBJ_GROUPS.forEach((g, i) => { const v = 'G:' + i; h += `<option value="${v}" ${cur === v ? 'selected' : ''}>${esc(lab(g[0], sum(g[1])))}</option>`; });
+        Object.keys(stat).sort().forEach(sb => { const v = 'S:' + sb; h += `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(lab(sb, [stat[sb].t, stat[sb].l]))}</option>`; });
+        return h;
+    }
     function pickBatch(n) {
+        const subs = subjectList(subjectChoice());
+        if (subs) {   // one subject (or a group such as History): every micro-theme stays together, newest year first inside a theme
+            const groups = new Map();
+            pyqDatabase.filter(q => eligible(q) && needs(q) && subs.includes(q.subject || 'Miscellaneous')).forEach(q => { const k = (q.subject || '') + '|' + (q.theme || '(no micro-theme)'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(q); });
+            const order = Array.from(groups.values()).map(g => g.sort((a, b) => Number(b.year) - Number(a.year))).sort((a, b) => (Number(b[0].year) - Number(a[0].year)) || String(a[0].theme || '').localeCompare(String(b[0].theme || '')));
+            return [].concat(...order).slice(0, n);
+        }
         // strictly newest year first (2026, then 2025, ...); inside one year the questions of a micro-theme stay together
         const cand = pyqDatabase.filter(q => eligible(q) && needs(q)).map((q, i) => [q, i]).sort((a, b) => (Number(b[0].year) - Number(a[0].year)) || (a[1] - b[1])).map(x => x[0]);
         const out = [], used = new Set();
@@ -5754,10 +5781,10 @@ ${blocks}`;
     async function copyText(t) { try { await navigator.clipboard.writeText(t); return true; } catch (e) { try { const ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch (x) { return false; } } }
     window.enrCopyBatch = async function (quiet) {
         const batch = pickBatch(batchSize());
-        if (!batch.length) { toast('All questions already have deep enrichment.'); return false; }
+        if (!batch.length) { toast(subjectChoice() === 'ALL' ? 'All questions already have deep enrichment.' : `All ${subjectLabel(subjectChoice())} questions already have deep enrichment. Choose another subject.`); return false; }
         try { localStorage.setItem('enr_batch_ids', JSON.stringify(batch.map(q => q.id))); } catch (e) {}
         const p = chatPrompt(batch), ok = await copyText(p);
-        if (ok) toast(`Prompt copied: ${batch.length} questions (${batch[0].year}${batch[batch.length - 1].year !== batch[0].year ? ' - ' + batch[batch.length - 1].year : ''}). Paste it into Gemini, copy the answer, then press "Paste & save".`);
+        if (ok) toast(`Prompt copied: ${batch.length} ${subjectChoice() === 'ALL' ? '' : subjectLabel(subjectChoice()) + ' '}questions (${(() => { const ys = batch.map(q => Number(q.year)), a = Math.min(...ys), z = Math.max(...ys); return a === z ? a : a + ' - ' + z; })()}). Paste it into Gemini, copy the answer, then press "Paste & save".`);
         else showPopup({ title: 'Copy this prompt', type: 'info', html: `<div class="text-xs mb-2">The browser blocked automatic copy. Select all and copy:</div><textarea readonly rows="14" style="width:100%;background:#000;color:#e5e7eb;border:1px solid #4b5563;border-radius:8px;padding:8px;font-size:12px;" onfocus="this.select()">${esc0(p)}</textarea>` });
         return ok;
     };
