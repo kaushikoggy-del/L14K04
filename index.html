@@ -5537,7 +5537,7 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
             lastMsg = `Writing... (${q.exam} ${q.year})`; bar();
             try {
                 const out = await aiGenerate(q, { prompt: buildPrompt(q), noSearch: true, maxTokens: 3000 });
-                await put({ id: q.id, text: out.text.trim(), model: out.model, basis: basisOf(q), ts: Date.now() });
+                await put({ id: q.id, text: out.text.trim(), model: out.model, basis: basisOf(q), v: 2, ts: Date.now() });
                 refreshBox(q.id); backoff = 0; errs = 0; lastMsg = 'Working in the background';
             } catch (e) {
                 errs++;
@@ -5571,21 +5571,39 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
     const unvX = q => hasX(q) && !!(window.explIsUnverified && explIsUnverified(explMap[q.id]));
     const basisOf = q => !hasX(q) ? 'none' : unvX(q) ? 'unverified' : 'verified';
     const eligible = q => q && q.question && Array.isArray(q.options) && q.options.length >= 2 && Number(q.year) > 0;
+    const needs = q => { const e = enrMap[q.id]; return !e || ((e.v || 1) < 2 && !e.edited); };   // not written yet, or written in the old hard-to-read layout (redone once)
 
     function openDb() { return new Promise((res, rej) => { const r = indexedDB.open('pyq_enrich_v1', 1); r.onupgradeneeded = () => r.result.createObjectStore('e', { keyPath: 'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
     async function loadAll() { try { idb = await openDb(); await new Promise(res => { const rq = idb.transaction('e').objectStore('e').getAll(); rq.onsuccess = () => { rq.result.forEach(x => enrMap[x.id] = x); res(); }; rq.onerror = () => res(); }); } catch (e) { idb = null; } }
     function put(rec) { enrMap[rec.id] = rec; if (!idb) return Promise.resolve(); return new Promise(res => { try { const tx = idb.transaction('e', 'readwrite'); tx.objectStore('e').put(rec); tx.oncomplete = res; tx.onerror = res; } catch (e) { res(); } }); }
 
     // ---------- Card box ----------
-    const HEADS = { TRAP: ['Examiner\'s trap fingerprint', '#fcd34d'], ANCHORS: ['Core anchor matrix', '#6ee7b7'], NEXT: ['One step ahead (facts about the other options / neighbours)', '#7dd3fc'], TWINS: ['Confusing twins', '#fda4af'], HOOK: ['10-second revision hook', '#c4b5fd'], TWIST: ['Likely twist next time', '#fdba74'] };
+    const HEADS = { TRAP: ['Examiner\'s trap', '#fcd34d'], ANCHORS: ['Core anchors - what UPSC can ask next', '#6ee7b7'], NEXT: ['One step ahead - the other options and neighbours', '#7dd3fc'], TWINS: ['Confusing twins', '#fda4af'], HOOK: ['10-second revision hook', '#c4b5fd'], TWIST: ['Likely twist next time', '#fdba74'] };
+    const ul = items => `<ul style="list-style:disc;margin:3px 0 0 20px;padding:0">${items.map(i => `<li style="margin:2px 0">${i}</li>`).join('')}</ul>`;
     function fmt(text) {
-        let out = '';
-        esc(text).split('\n').forEach(l => {
+        const secs = []; let cur = null;
+        String(text || '').replace(/\r/g, '').split('\n').forEach(l => {
             const m = l.match(/^\s*(TRAP|ANCHORS|NEXT|TWINS|HOOK|TWIST)\s*:\s*(.*)$/i);
-            if (m) { const h = HEADS[m[1].toUpperCase()]; out += `<div class="font-bold pt-1.5" style="color:${h[1]}">${h[0]}</div>` + (m[2] ? `<div>${m[2]}</div>` : ''); }
-            else if (l.trim()) out += `<div>${l}</div>`;
+            if (m) { cur = { k: m[1].toUpperCase(), lines: [] }; secs.push(cur); if (m[2].trim()) cur.lines.push(m[2].trim()); }
+            else if (l.trim()) { if (!cur) { cur = { k: '', lines: [] }; secs.push(cur); } cur.lines.push(l.trim()); }
         });
-        return out;
+        return secs.map(sec => {
+            const h = HEADS[sec.k] || ['', '#9ca3af'], color = h[1];
+            const body = sec.lines.map(raw => {
+                const isB = /^[-*•]\s+/.test(raw), t = raw.replace(/^[-*•]\s+/, '');
+                const m = t.match(/^(.{2,70}?)\s*(?:->|\u2192|=>)\s*(.+)$/);            // "Item -> fact; fact; fact"
+                if (m && sec.k !== 'TRAP') {
+                    const facts = m[2].split(/\s*;\s*/).filter(Boolean);
+                    return `<div style="margin-top:7px"><b style="color:${color}">${esc(m[1])}</b>${facts.length > 1 ? ul(facts.map(esc)) : `<div style="margin:2px 0 0 4px">${esc(facts[0] || '')}</div>`}</div>`;
+                }
+                const v = t.match(/^(.{2,60}?)\s+vs\.?\s+(.{2,60}?)\s*:\s*(.+)$/i);   // "X vs Y: difference"
+                if (v) return `<div style="margin-top:7px"><b style="color:${color}">${esc(v[1])} <span style="color:#9ca3af;font-weight:400">vs</span> ${esc(v[2])}</b><div style="margin:2px 0 0 4px">${esc(v[3])}</div></div>`;
+                const lab = t.match(/^(Pattern|Here)\s*:\s*(.+)$/i);
+                if (lab) return `<div style="margin-top:4px"><b style="color:${color}">${esc(lab[1])}:</b> ${esc(lab[2])}</div>`;
+                return isB ? `<div style="margin-top:4px">&bull; ${esc(t)}</div>` : `<div style="margin-top:4px">${esc(t)}</div>`;
+            }).join('');
+            return `<div style="margin-top:12px;padding-left:10px;border-left:3px solid ${color}">${h[0] ? `<div style="font-weight:700;color:${color};letter-spacing:.02em">${h[0]}</div>` : ''}${body}</div>`;
+        }).join('');
     }
     const short = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
     function sameTheme(q) {
@@ -5594,7 +5612,7 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
     }
     function themeHtml(q) {
         const l = sameTheme(q); if (!l.length) return '';
-        return `<div class="font-bold pt-1.5" style="color:#93c5fd">Same micro-theme in other years (${l.length})</div>` + l.slice(0, 8).map(x => `<div><b>${esc(x.year)}</b> &ndash; ${esc(short(x.question, 130))}</div>`).join('') + (l.length > 8 ? `<div class="text-gray-500">+ ${l.length - 8} more (filter this micro-theme to see all)</div>` : '');
+        return `<div style="margin-top:12px;padding-left:10px;border-left:3px solid #93c5fd"><div style="font-weight:700;color:#93c5fd;letter-spacing:.02em">Same micro-theme in other years (${l.length})</div>` + l.slice(0, 8).map(x => `<div style="margin-top:4px"><b>${esc(x.year)}</b> &ndash; ${esc(short(x.question, 130))}</div>`).join('') + (l.length > 8 ? `<div class="text-gray-500" style="margin-top:4px">+ ${l.length - 8} more (filter this micro-theme to see all)</div>` : '') + '</div>';
     }
     window.enrBoxHtml = function (q) {
         const e = enrMap[q.id];
@@ -5627,6 +5645,16 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
         if (/international|relation|treaty|organi[sz]ation/i.test(s)) return 'INTERNATIONAL RELATIONS frame: HQ, year, members, what the body/treaty actually does, binding vs non-binding, India\'s role.';
         return 'Use the standard anchors of this subject (who / where / when / which authority / exception).';
     }
+    const SECTIONS = `Write each section with its label on its own line (plain text, no markdown symbols like ** or #). Make it EASY TO READ and fully understandable - never telegraphic, never one run-on line of facts. Every fact must be a short, complete, self-explanatory phrase (about 6-16 words) that a student can understand without any other book. Use at most ~260 words in all.
+    TRAP: exactly two lines.
+    Pattern: the swap pattern UPSC used (adjacent dynasty swap, body / ministry swap, absolute modifier 'only/always', causal reversal, chronology flip, etc.).
+    Here: one sentence on how that pattern worked in THIS question.
+    ANCHORS: 3-4 parallel items from the same standard-book cluster that UPSC could ask next. One line per item in the form "- Item name -> fact one; fact two; fact three" (2-4 facts, separated by semicolons, each a clear phrase that says what it is, where / when, and why it matters). Put the item name FIRST.
+    NEXT: 2-3 lines "- Option or neighbouring entity -> fact one; fact two" about the WRONG / unasked options and neighbours in the question (UPSC often turns last year's distractor into next year's direct question).
+    TWINS: 1-2 lines "- X vs Y: the one-sentence difference students must remember" for look-alike names / terms / places mixed up under exam pressure.
+    HOOK: one short mnemonic or trigger line that is useful in a 3-second scan (no forced wordplay).
+    TWIST: one line: how UPSC could ask this topic again in a changed form, and what the trap in it would be.
+    Only state facts you are sure about; if unsure, leave that line out rather than guess.`;
     function buildPrompt(q) {
         const L = ['A', 'B', 'C', 'D'], ki = L.indexOf(String(q.officialKey || '').toUpperCase());
         const ex = window.explMap && explMap[q.id] && explMap[q.id].text || '', el = window.elimMap && elimMap[q.id] && elimMap[q.id].text || '';
@@ -5649,14 +5677,7 @@ ${sib || '(none in database)'}
 
 ${subjectFrame(q)}
 
-Write exactly these sections, plain text (no markdown symbols), each section label on its own line followed by short "- " bullets, max 200 words in all:
-TRAP: 1-2 lines. Why UPSC picked this item and the exact swap pattern used (e.g. adjacent dynasty swap, body/ministry swap, absolute modifier 'only/always', causal reversal, chronology flip).
-ANCHORS: 3-4 bullets. The parallel items from the same standard-book cluster that UPSC could ask next, each as "Item -> the 2-3 facts that identify it" (like a mini table: dynasty -> ruler, capital, port, emblem).
-NEXT: 2-3 bullets. Facts about the WRONG / unasked options and neighbouring entities in this question (UPSC often turns last year's distractor into next year's direct question).
-TWINS: 1-2 bullets. Look-alike names / terms / places students mix up under exam pressure, with the one-line difference.
-HOOK: one short mnemonic or trigger line to scan in 3 seconds during rapid revision (skip fancy wording; make it useful).
-TWIST: one line. How UPSC could ask this topic again in a changed form, and what the trap in it would be.
-Only state facts you are sure about; if unsure, leave the bullet out rather than guess.`;
+${SECTIONS}`;
     }
 
     // ---------- Scheduler (newest year first) ----------
@@ -5664,7 +5685,7 @@ Only state facts you are sure about; if unsure, leave the bullet out rather than
         if (window._enrPriority) { const id = window._enrPriority; window._enrPriority = null; const q = pyqDatabase.find(x => x.id === id); if (q) return q; }
         let best = null;
         for (const q of pyqDatabase) {
-            if (!eligible(q) || enrMap[q.id] || skip.has(q.id)) continue;
+            if (!eligible(q) || !needs(q) || skip.has(q.id)) continue;
             if (!best || Number(q.year) > Number(best.year)) best = q;   // first of the newest year (database order kept inside a year)
         }
         return best;
@@ -5672,7 +5693,7 @@ Only state facts you are sure about; if unsure, leave the bullet out rather than
     function kick(ms) { clearTimeout(timer); timer = setTimeout(tick, ms); }
     function bar() {
         const el = document.getElementById('enr-status-bar'); if (!el) return;
-        const all = pyqDatabase.filter(eligible), done = all.filter(q => enrMap[q.id]).length, paused = isPaused();
+        const all = pyqDatabase.filter(eligible), done = all.filter(q => enrMap[q.id] && (enrMap[q.id].v || 1) >= 2 || enrMap[q.id] && enrMap[q.id].edited).length, paused = isPaused();
         const yrs = all.map(q => Number(q.year)).filter(y => y > 0), top = yrs.length ? Math.max(...yrs) : '', low = yrs.length ? Math.min(...yrs) : '';
         el.innerHTML = `<span><i class="fa-solid fa-layer-group text-amber-300"></i> Deep enrichment (${low || ''}-${top || ''}, newest first): <b class="text-amber-300">${done}</b> / ${all.length}</span><span class="text-gray-500">${esc(paused ? 'Paused' : lastMsg)}</span><span class="flex gap-3"><button type="button" onclick="enrTogglePause()" class="text-amber-300 hover:underline">${paused ? 'Resume' : 'Pause'}</button><button type="button" onclick="enrExport()" class="text-gray-300 hover:underline">Export</button><button type="button" onclick="document.getElementById('enr-import-input').click()" class="text-gray-300 hover:underline">Import</button></span><span class="w-full flex flex-wrap items-center gap-3 pt-2 mt-1 border-t border-amber-500/20"><span class="text-amber-200 font-semibold">Use Gemini Pro / any chat app (no API key):</span><label class="flex items-center gap-1 text-gray-400">Batch <select onchange="enrSetBatch(this.value)" class="bg-black/40 border border-gray-600 rounded px-1 py-0.5 text-gray-200">${[5, 10, 20, 30].map(n => `<option value="${n}" ${n === batchSize() ? 'selected' : ''}>${n}</option>`).join('')}</select> questions</label><button type="button" onclick="enrCopyBatch()" style="background:#d97706;color:#fff" class="px-2 py-1 rounded hover:opacity-90 font-bold">1. Copy next batch prompt</button><button type="button" onclick="enrPasteSave()" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">2. Paste &amp; save answer</button>${lastSave ? `<span class="w-full ${lastSave.saved ? 'text-emerald-300' : 'text-rose-300'} font-semibold">${lastSave.saved ? '\u2713' : '\u2717'} Last paste (${new Date(lastSave.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}): ${lastSave.saved} of ${lastSave.total} saved${lastSave.missing && lastSave.missing.length ? '; missing question no. ' + lastSave.missing.join(', ') : ''}.</span>` : ''}<span class="text-gray-500">Paste the prompt in Gemini, copy its answer, then press 2. Press 1 again whenever you want the next batch.</span></span>`;
     }
@@ -5684,7 +5705,7 @@ Only state facts you are sure about; if unsure, leave the bullet out rather than
         t.style.background = bad ? '#be123c' : '#047857'; t.textContent = (bad ? '' : '\u2713 ') + msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = 'none'; }, 12000);
     }
     function pickBatch(n) {
-        const cand = pyqDatabase.filter(q => eligible(q) && !enrMap[q.id]).map((q, i) => [q, i]).sort((a, b) => (Number(b[0].year) - Number(a[0].year)) || (a[1] - b[1])).map(x => x[0]);
+        const cand = pyqDatabase.filter(q => eligible(q) && needs(q)).map((q, i) => [q, i]).sort((a, b) => (Number(b[0].year) - Number(a[0].year)) || (a[1] - b[1])).map(x => x[0]);
         const out = [], used = new Set();
         for (const q of cand) {
             if (out.length >= n) break; if (used.has(q.id)) continue;
@@ -5706,14 +5727,8 @@ ${ex ? 'EXISTING EXPLANATION (fact source only, do not repeat): ' + short(ex, 70
         }).join('\n\n');
         return `You are a senior UPSC Prelims mentor and an evaluator who knows exactly where UPSC sets traps. Below are ${batch.length} past-year questions (PYQs). The student already has an explanation and elimination logic for each, so DO NOT repeat them. Your job is DEEP ENRICHMENT: future-proof each micro-theme so that if UPSC asks a twisted version in the next Prelims, the student already has the peripheral hooks locked in. Be crisp, scannable, bullet-dense; no textbook paragraphs. Where several questions share one micro-theme, make each answer distinct (no copy-paste) but consistent.
 
-For EACH question write exactly these sections, plain text, each label on its own line followed by short "- " bullets, max about 200 words per question:
-TRAP: 1-2 lines. Why UPSC picked this item and the exact swap pattern used (adjacent dynasty swap, body / ministry swap, absolute modifier 'only/always', causal reversal, chronology flip, etc.).
-ANCHORS: 3-4 bullets. The parallel items from the same standard-book cluster that UPSC could ask next, each as "Item -> the 2-3 facts that identify it" (like a mini table).
-NEXT: 2-3 bullets. Facts about the WRONG / unasked options and neighbouring entities in the question (UPSC often turns last year's distractor into next year's direct question).
-TWINS: 1-2 bullets. Look-alike names / terms / places students mix up under exam pressure, with the one-line difference.
-HOOK: one short mnemonic or trigger line for a 3-second scan during rapid revision.
-TWIST: one line. How UPSC could ask this topic again in a changed form, and what the trap in it would be.
-Only state facts you are sure about (check them with your own search if you can); if unsure, leave that bullet out rather than guess.
+For EACH question:
+${SECTIONS}
 
 ${plain ? `OUTPUT FORMAT: reply with ONLY the six sections (TRAP, ANCHORS, NEXT, TWINS, HOOK, TWIST) as plain text, exactly as described, no preamble, no markdown symbols such as ** or #.` : `OUTPUT FORMAT (very important): reply with ONLY one JSON array inside a single \`\`\`json code block, nothing before or after it, with exactly ${batch.length} objects, in this form:
 [{"n": 1, "text": "TRAP: ...\\nANCHORS:\\n- ...\\nNEXT:\\n- ...\\nTWINS:\\n- ...\\nHOOK: ...\\nTWIST: ..."}, {"n": 2, "text": "..."}]
@@ -5766,7 +5781,7 @@ ${blocks}`;
             const n = parseInt(it && (it.n ?? it.number ?? it.id), 10), id = ids[n - 1], text = normText(it && it.text);
             const q = id && pyqDatabase.find(x => x.id === id);
             if (!q || text.length < 40 || !/TRAP\s*:/i.test(text) || !/ANCHORS\s*:/i.test(text)) { bad.push(n || '?'); continue; }
-            await put({ id: q.id, text, model: 'chat-app', basis: basisOf(q), ts: Date.now() }); refreshBox(q.id); saved.push(n);
+            await put({ id: q.id, text, model: 'chat-app', basis: basisOf(q), v: 2, ts: Date.now() }); refreshBox(q.id); saved.push(n);
         }
         const missing = ids.map((_, i) => i + 1).filter(n => !saved.includes(n));
         bar();
@@ -5799,7 +5814,7 @@ ${blocks}`;
         if (/^\s*(```|\[)/.test(t)) { try { const a = parseAnswer(t); if (a[0] && a[0].text) t = String(a[0].text).replace(/\\n/g, '\n').replace(/\*\*/g, '').trim(); } catch (e) {} }
         t = normText(t.replace(/^```\w*\s*|\s*```$/g, ''));
         if (t.length < 40 || !/TRAP\s*:/i.test(t)) return false;
-        await put({ id, text: t, model: 'chat-app', basis: basisOf(q), edited: true, ts: Date.now() }); refreshBox(id); bar(); return true;
+        await put({ id, text: t, model: 'chat-app', basis: basisOf(q), v: 2, edited: true, ts: Date.now() }); refreshBox(id); bar(); return true;
     }
     window.enrPaste = async function (id) {
         let raw = ''; try { raw = await navigator.clipboard.readText(); } catch (e) {}
