@@ -484,6 +484,8 @@
             <div id="mark-chips" class="flex flex-wrap items-center gap-2 px-1 font-sans text-xs"></div>
             <div id="elim-status-bar" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-emerald-500/30 bg-emerald-900/10 font-sans text-xs text-gray-300"></div>
             <input type="file" id="elim-import-input" accept=".json" class="hidden">
+            <div id="enr-status-bar" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-amber-500/30 bg-amber-900/10 font-sans text-xs text-gray-300"></div>
+            <input type="file" id="enr-import-input" accept=".json" class="hidden">
             <div id="expl-status-bar" class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border border-sky-500/30 bg-sky-900/10 font-sans text-xs text-gray-300"></div>
             <input type="file" id="expl-import-input" accept=".json" class="hidden">
 
@@ -1987,7 +1989,7 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
                             </div>
                             <div class="pt-2 border-t border-gray-700/40">
                                 <span class="font-bold text-amber-400 block mb-1">UPSC Peripheral Knowledge & Core Facts:</span>
-                                <p class="text-gray-300 leading-relaxed font-pyq-text text-xs">${q.peripheralKnowledge}</p>
+                                ${enrBoxHtml(q)}
                             </div>
                         </div>
                     </div>
@@ -5551,6 +5553,159 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
     document.addEventListener('DOMContentLoaded', async () => {
         const inp = document.getElementById('elim-import-input');
         if (inp) inp.addEventListener('change', ev => { const f = ev.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = async () => { try { let n = 0; for (const x of JSON.parse(r.result)) if (x && x.id && x.text) { await put(x); n++; } bar(); showPopup({ title: 'Imported', type: 'ok', html: `<div>Imported ${n} items.</div>` }); } catch (e) { showErrorPopup('Could not import', e.message); } }; r.readAsText(f); ev.target.value = ''; });
+        await loadAll(); bar(); setInterval(bar, 15000); kick(30000);
+    });
+})();
+</script>
+
+<script>
+// ===== DEEP ENRICHMENT WRITER ("UPSC Peripheral Knowledge & Core Facts"): newest year first (2026 -> 1995) =====
+(function () {
+    const DELAY_MS = 5000, MAX_BACKOFF = 15 * 60 * 1000;
+    window.enrMap = {};
+    let idb = null, timer = null, running = false, backoff = 0, errs = 0, lastMsg = 'Starting soon...';
+    const skip = new Set(), fails = {};
+    const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const isPaused = () => { try { return localStorage.getItem('enr_paused') !== '0'; } catch (e) { return true; } };   // paused by default; press Resume
+    const hasX = q => !!(window.explMap && explMap[q.id]);
+    const unvX = q => hasX(q) && !!(window.explIsUnverified && explIsUnverified(explMap[q.id]));
+    const basisOf = q => !hasX(q) ? 'none' : unvX(q) ? 'unverified' : 'verified';
+    const eligible = q => q && q.question && Array.isArray(q.options) && q.options.length >= 2 && Number(q.year) > 0;
+
+    function openDb() { return new Promise((res, rej) => { const r = indexedDB.open('pyq_enrich_v1', 1); r.onupgradeneeded = () => r.result.createObjectStore('e', { keyPath: 'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+    async function loadAll() { try { idb = await openDb(); await new Promise(res => { const rq = idb.transaction('e').objectStore('e').getAll(); rq.onsuccess = () => { rq.result.forEach(x => enrMap[x.id] = x); res(); }; rq.onerror = () => res(); }); } catch (e) { idb = null; } }
+    function put(rec) { enrMap[rec.id] = rec; if (!idb) return Promise.resolve(); return new Promise(res => { try { const tx = idb.transaction('e', 'readwrite'); tx.objectStore('e').put(rec); tx.oncomplete = res; tx.onerror = res; } catch (e) { res(); } }); }
+
+    // ---------- Card box ----------
+    const HEADS = { TRAP: ['Examiner\'s trap fingerprint', '#fcd34d'], ANCHORS: ['Core anchor matrix', '#6ee7b7'], NEXT: ['One step ahead (facts about the other options / neighbours)', '#7dd3fc'], TWINS: ['Confusing twins', '#fda4af'], HOOK: ['10-second revision hook', '#c4b5fd'], TWIST: ['Likely twist next time', '#fdba74'] };
+    function fmt(text) {
+        let out = '';
+        esc(text).split('\n').forEach(l => {
+            const m = l.match(/^\s*(TRAP|ANCHORS|NEXT|TWINS|HOOK|TWIST)\s*:\s*(.*)$/i);
+            if (m) { const h = HEADS[m[1].toUpperCase()]; out += `<div class="font-bold pt-1.5" style="color:${h[1]}">${h[0]}</div>` + (m[2] ? `<div>${m[2]}</div>` : ''); }
+            else if (l.trim()) out += `<div>${l}</div>`;
+        });
+        return out;
+    }
+    const short = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+    function sameTheme(q) {
+        if (!q.theme) return [];
+        return pyqDatabase.filter(x => x.id !== q.id && x.theme === q.theme && x.subject === q.subject).sort((a, b) => Number(b.year) - Number(a.year));
+    }
+    function themeHtml(q) {
+        const l = sameTheme(q); if (!l.length) return '';
+        return `<div class="font-bold pt-1.5" style="color:#93c5fd">Same micro-theme in other years (${l.length})</div>` + l.slice(0, 8).map(x => `<div><b>${esc(x.year)}</b> &ndash; ${esc(short(x.question, 130))}</div>`).join('') + (l.length > 8 ? `<div class="text-gray-500">+ ${l.length - 8} more (filter this micro-theme to see all)</div>` : '');
+    }
+    window.enrBoxHtml = function (q) {
+        const e = enrMap[q.id];
+        let inner;
+        if (e) inner = fmt(e.text) + themeHtml(q) + (e.basis && e.basis !== 'verified' ? `<div class="text-[10px] text-amber-300 pt-1">${e.basis === 'none' ? 'Written before an explanation existed.' : 'Written from an unverified explanation.'} Facts here are from the AI's own knowledge (no web search): cross-check important ones.</div>` : '<div class="text-[10px] text-gray-500 pt-1">Written without web search: cross-check important facts.</div>') + `<div class="pt-1"><button type="button" onclick="enrRegen('${q.id}')" class="text-gray-500 hover:text-gray-300 underline">Regenerate</button> <button type="button" onclick="enrEdit('${q.id}')" class="text-gray-500 hover:text-gray-300 underline ml-2">Edit</button></div>`;
+        else if (eligible(q) && !/^Pending deep AI enrichment/i.test(q.peripheralKnowledge || 'Pending deep AI enrichment.')) inner = esc(q.peripheralKnowledge) + themeHtml(q);
+        else if (eligible(q)) inner = `<div class="text-amber-300">Deep enrichment not written yet.</div>` + themeHtml(q) + `<div class="pt-1"><button type="button" onclick="enrNow('${q.id}')" class="px-2 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-bold">Continue: enrich this question now</button> <button type="button" onclick="enrResume()" class="px-2 py-1 rounded border border-gray-600 text-gray-300 hover:text-white ml-1">${isPaused() ? 'Start background enrichment (2026 &rarr; 1995)' : 'Background enrichment is running'}</button></div>`;
+        else inner = esc(q.peripheralKnowledge || '');
+        return `<div id="enr-${q.id}" class="text-gray-300 leading-relaxed font-pyq-text text-xs space-y-0.5">${inner}</div>`;
+    };
+    function refreshBox(id) { const el = document.getElementById('enr-' + id); const q = pyqDatabase.find(x => x.id === id); if (el && q) el.outerHTML = enrBoxHtml(q); }
+    window.enrRegen = function (id) { delete fails[id]; skip.delete(id); window._enrPriority = id; showPopup({ title: 'Queued', type: 'info', html: '<div>A new deep enrichment will be written next. Check back in a minute.</div>' }); kick(300); };
+    window.enrNow = function (id) { delete fails[id]; skip.delete(id); window._enrPriority = id; const el = document.getElementById('enr-' + id); if (el) el.innerHTML = '<span class="text-amber-300">Writing now - this takes a few seconds...</span>'; kick(100); };
+    window.enrResume = function () { try { localStorage.setItem('enr_paused', '0'); } catch (e) {} bar(); kick(300); document.querySelectorAll('[id^="enr-"]').forEach(el => { const id = el.id.slice(4), qq = pyqDatabase.find(x => x.id === id); if (qq && !enrMap[id]) el.outerHTML = enrBoxHtml(qq); }); };
+    window.enrEdit = function (id) {
+        const e = enrMap[id] || { id, text: '' };
+        showPopup({ title: 'Edit deep enrichment', type: 'info', html: `<textarea id="enr-ta" rows="14" style="width:100%;background:#000;color:#e5e7eb;border:1px solid #4b5563;border-radius:8px;padding:8px;font-size:13px;">${esc(e.text)}</textarea><button id="enr-save" class="mt-2 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold">Save</button>`,
+            onOpen: (b, close) => { b.querySelector('#enr-save').onclick = async () => { const t = b.querySelector('#enr-ta').value.trim(); if (!t) return; await put({ ...e, id, text: t, edited: true, ts: Date.now() }); refreshBox(id); bar(); close(); }; } });
+    };
+
+    // ---------- Prompt ----------
+    function subjectFrame(q) {
+        const s = String(q.subject || '') + ' ' + String(q.theme || '');
+        if (/polity|constitution|governance|law/i.test(s)) return 'POLITY frame: Article + Part/Schedule + Amendment, constitutional vs statutory body, exceptions, which authority appoints/removes, who it reports to.';
+        if (/environment|ecology|biodiversity|species|climate/i.test(s)) return 'ENVIRONMENT frame: IUCN status, protected area type and state, endemism, CITES / WPA Schedule, convention (year, place), who administers it.';
+        if (/ancient|medieval|history|art|culture|modern/i.test(s)) return 'HISTORY/CULTURE frame: dynasty + ruler + capital + port + text/author + battle + emblem + period (century), cultural form with state and who patronised it.';
+        if (/geograph|map|river|monsoon|climate/i.test(s)) return 'GEOGRAPHY frame: location (state / neighbour / sea), flow direction, tributaries or associated places, the cause behind the phenomenon, usual map-order trap.';
+        if (/econom|bank|budget|finance|rbi|inflation/i.test(s)) return 'ECONOMY frame: definition vs formula, who regulates (RBI/SEBI/Ministry), year of scheme/Act, included vs excluded items, direction of effect.';
+        if (/science|tech|space|defence|health/i.test(s)) return 'SCIENCE & TECH frame: principle, what it is used for, who developed it, India-specific programme and agency, common misconception.';
+        if (/international|relation|treaty|organi[sz]ation/i.test(s)) return 'INTERNATIONAL RELATIONS frame: HQ, year, members, what the body/treaty actually does, binding vs non-binding, India\'s role.';
+        return 'Use the standard anchors of this subject (who / where / when / which authority / exception).';
+    }
+    function buildPrompt(q) {
+        const L = ['A', 'B', 'C', 'D'], ki = L.indexOf(String(q.officialKey || '').toUpperCase());
+        const ex = window.explMap && explMap[q.id] && explMap[q.id].text || '', el = window.elimMap && elimMap[q.id] && elimMap[q.id].text || '';
+        const sib = sameTheme(q).slice(0, 5).map(x => `${x.year}: ${short(x.question, 150)}`).join('\n');
+        return `You are a senior UPSC Prelims mentor. The student already has an explanation and an elimination logic for this PYQ. DO NOT repeat them. Your job is to FUTURE-PROOF this micro-theme: so that if UPSC asks a twisted version in the next Prelims, the student already has the peripheral hooks locked in. Be crisp, scannable and bullet-dense. No textbook paragraphs.
+
+Question (${q.exam} ${q.year}, ${q.subject || ''} / ${q.theme || ''}):
+${q.question}
+${q.options.map((o, i) => `(${L[i]}) ${o}`).join('\n')}
+${ki >= 0 ? `OFFICIAL KEY: (${L[ki]}) ${q.options[ki]}` : 'Official key not available.'}
+
+EXISTING EXPLANATION (${basisOf(q)}; do not repeat it, use only as a fact source and only where it agrees with your careful knowledge):
+${ex.slice(0, 1400) || '(none)'}
+
+EXISTING ELIMINATION LOGIC (do not repeat):
+${el.slice(0, 700) || '(none)'}
+
+SAME MICRO-THEME IN OTHER YEARS (shows how UPSC has asked this topic; do not copy):
+${sib || '(none in database)'}
+
+${subjectFrame(q)}
+
+Write exactly these sections, plain text (no markdown symbols), each section label on its own line followed by short "- " bullets, max 200 words in all:
+TRAP: 1-2 lines. Why UPSC picked this item and the exact swap pattern used (e.g. adjacent dynasty swap, body/ministry swap, absolute modifier 'only/always', causal reversal, chronology flip).
+ANCHORS: 3-4 bullets. The parallel items from the same standard-book cluster that UPSC could ask next, each as "Item -> the 2-3 facts that identify it" (like a mini table: dynasty -> ruler, capital, port, emblem).
+NEXT: 2-3 bullets. Facts about the WRONG / unasked options and neighbouring entities in this question (UPSC often turns last year's distractor into next year's direct question).
+TWINS: 1-2 bullets. Look-alike names / terms / places students mix up under exam pressure, with the one-line difference.
+HOOK: one short mnemonic or trigger line to scan in 3 seconds during rapid revision (skip fancy wording; make it useful).
+TWIST: one line. How UPSC could ask this topic again in a changed form, and what the trap in it would be.
+Only state facts you are sure about; if unsure, leave the bullet out rather than guess.`;
+    }
+
+    // ---------- Scheduler (newest year first) ----------
+    function next() {
+        if (window._enrPriority) { const id = window._enrPriority; window._enrPriority = null; const q = pyqDatabase.find(x => x.id === id); if (q) return q; }
+        let best = null;
+        for (const q of pyqDatabase) {
+            if (!eligible(q) || enrMap[q.id] || skip.has(q.id)) continue;
+            if (!best || Number(q.year) > Number(best.year)) best = q;   // first of the newest year (database order kept inside a year)
+        }
+        return best;
+    }
+    function kick(ms) { clearTimeout(timer); timer = setTimeout(tick, ms); }
+    function bar() {
+        const el = document.getElementById('enr-status-bar'); if (!el) return;
+        const all = pyqDatabase.filter(eligible), done = all.filter(q => enrMap[q.id]).length, paused = isPaused();
+        const yrs = all.map(q => Number(q.year)), top = Math.max(...yrs, 0), low = Math.min(...yrs, 0);
+        el.innerHTML = `<span><i class="fa-solid fa-layer-group text-amber-300"></i> Deep enrichment (${low || ''}-${top || ''}, newest first): <b class="text-amber-300">${done}</b> / ${all.length}</span><span class="text-gray-500">${esc(paused ? 'Paused' : lastMsg)}</span><span class="flex gap-3"><button type="button" onclick="enrTogglePause()" class="text-amber-300 hover:underline">${paused ? 'Resume' : 'Pause'}</button><button type="button" onclick="enrExport()" class="text-gray-300 hover:underline">Export</button><button type="button" onclick="document.getElementById('enr-import-input').click()" class="text-gray-300 hover:underline">Import</button></span>`;
+    }
+    window.enrTogglePause = function () { try { localStorage.setItem('enr_paused', isPaused() ? '0' : '1'); } catch (e) {} bar(); if (!isPaused()) kick(500); };
+    window.enrExport = function () { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(Object.values(enrMap))], { type: 'application/json' })); a.download = `UPSC_DeepEnrichment_${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
+    async function tick() {
+        if (running) return; running = true; let delay = DELAY_MS;
+        try {
+            const prio = !!window._enrPriority;
+            if (isPaused() && !prio) { bar(); delay = 30000; return; }
+            if (typeof aiGenerate !== 'function' || !aiHasKeys()) { lastMsg = 'Add an API key in Settings to start'; bar(); delay = 60000; return; }
+            const q = next();
+            if (!q) { lastMsg = 'All questions done'; bar(); delay = 60000; return; }
+            lastMsg = `Writing... (${q.exam} ${q.year})`; bar();
+            try {
+                const out = await aiGenerate(q, { prompt: buildPrompt(q), noSearch: true, maxTokens: 3000 });
+                await put({ id: q.id, text: out.text.trim(), model: out.model, basis: basisOf(q), ts: Date.now() });
+                refreshBox(q.id); backoff = 0; errs = 0; lastMsg = 'Working in the background';
+            } catch (e) {
+                errs++;
+                if (prio) { const el = document.getElementById('enr-' + q.id); if (el) { el.outerHTML = enrBoxHtml(q); } }
+                if ((e.kind === 'quota' || e.kind === 'busy') && e.retryMs) { delay = Math.max(10000, Math.min(e.retryMs, 3600000)); lastMsg = `Keys resting after their limit - retrying in ${Math.ceil(delay / 1000)} s`; }
+                else if (e.kind === 'quota' || e.kind === 'busy') { backoff = Math.min(MAX_BACKOFF, backoff ? backoff * 2 : 60000); delay = backoff; lastMsg = `Gemini is busy / limit reached - retrying in ${Math.round(backoff / 60000)} min`; }
+                else if (e.kind === 'key') { delay = 3 * 60000; lastMsg = window.aiKeyHelp ? window.aiKeyHelp(e) : 'API key problem: ' + String(e.message || '').replace(/\s+/g, ' ').slice(0, 110); }
+                else { fails[q.id] = (fails[q.id] || 0) + 1; if (fails[q.id] >= 3) skip.add(q.id); lastMsg = 'Last try failed: ' + String(e.message).slice(0, 80); if (errs >= 8) { delay = 10 * 60000; errs = 0; } }
+                console.warn('[deep enrichment]', e.message);
+            }
+            bar();
+        } finally { running = false; kick(delay); }
+    }
+    document.addEventListener('DOMContentLoaded', async () => {
+        const inp = document.getElementById('enr-import-input');
+        if (inp) inp.addEventListener('change', ev => { const f = ev.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = async () => { try { let n = 0; for (const x of JSON.parse(r.result)) if (x && x.id && x.text) { await put(x); n++; } bar(); showPopup({ title: 'Imported', type: 'ok', html: `<div>Imported ${n} deep enrichments.</div>` }); } catch (e) { showPopup({ title: 'Import failed', type: 'warn', html: '<div>That file is not a valid export.</div>' }); } }; r.readAsText(f); ev.target.value = ''; });
         await loadAll(); bar(); setInterval(bar, 15000); kick(30000);
     });
 })();
