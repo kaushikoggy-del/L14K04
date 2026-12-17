@@ -5674,8 +5674,98 @@ Only state facts you are sure about; if unsure, leave the bullet out rather than
         const el = document.getElementById('enr-status-bar'); if (!el) return;
         const all = pyqDatabase.filter(eligible), done = all.filter(q => enrMap[q.id]).length, paused = isPaused();
         const yrs = all.map(q => Number(q.year)), top = Math.max(...yrs, 0), low = Math.min(...yrs, 0);
-        el.innerHTML = `<span><i class="fa-solid fa-layer-group text-amber-300"></i> Deep enrichment (${low || ''}-${top || ''}, newest first): <b class="text-amber-300">${done}</b> / ${all.length}</span><span class="text-gray-500">${esc(paused ? 'Paused' : lastMsg)}</span><span class="flex gap-3"><button type="button" onclick="enrTogglePause()" class="text-amber-300 hover:underline">${paused ? 'Resume' : 'Pause'}</button><button type="button" onclick="enrExport()" class="text-gray-300 hover:underline">Export</button><button type="button" onclick="document.getElementById('enr-import-input').click()" class="text-gray-300 hover:underline">Import</button></span>`;
+        el.innerHTML = `<span><i class="fa-solid fa-layer-group text-amber-300"></i> Deep enrichment (${low || ''}-${top || ''}, newest first): <b class="text-amber-300">${done}</b> / ${all.length}</span><span class="text-gray-500">${esc(paused ? 'Paused' : lastMsg)}</span><span class="flex gap-3"><button type="button" onclick="enrTogglePause()" class="text-amber-300 hover:underline">${paused ? 'Resume' : 'Pause'}</button><button type="button" onclick="enrExport()" class="text-gray-300 hover:underline">Export</button><button type="button" onclick="document.getElementById('enr-import-input').click()" class="text-gray-300 hover:underline">Import</button></span><span class="w-full flex flex-wrap items-center gap-3 pt-2 mt-1 border-t border-amber-500/20"><span class="text-amber-200 font-semibold">Use Gemini Pro / any chat app (no API key):</span><label class="flex items-center gap-1 text-gray-400">Batch <select onchange="enrSetBatch(this.value)" class="bg-black/40 border border-gray-600 rounded px-1 py-0.5 text-gray-200">${[5, 10, 20, 30].map(n => `<option value="${n}" ${n === batchSize() ? 'selected' : ''}>${n}</option>`).join('')}</select> questions</label><button type="button" onclick="enrCopyBatch()" class="px-2 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-bold">1. Copy next batch prompt</button><button type="button" onclick="enrPasteSave()" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">2. Paste &amp; save answer</button><span class="text-gray-500">Paste the prompt in Gemini, copy its answer, then press 2. The next prompt is copied for you.</span></span>`;
     }
+    // ---------- Chat-app mode: copy a batch prompt -> paste into Gemini Pro / any chat -> "Paste & save" ----------
+    const batchSize = () => { let n = 20; try { n = parseInt(localStorage.getItem('enr_batch') || '20', 10); } catch (e) {} return [5, 10, 20, 30].includes(n) ? n : 20; };
+    window.enrSetBatch = function (v) { try { localStorage.setItem('enr_batch', String(v)); } catch (e) {} };
+    function toast(msg, bad) {
+        let t = document.getElementById('enr-toast'); if (!t) { t = document.createElement('div'); t.id = 'enr-toast'; t.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:99999;max-width:420px;padding:10px 14px;border-radius:10px;font:13px sans-serif;color:#fff;box-shadow:0 6px 24px rgba(0,0,0,.5)'; document.body.appendChild(t); }
+        t.style.background = bad ? '#9f1239' : '#047857'; t.textContent = msg; t.style.display = 'block'; clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = 'none'; }, 6000);
+    }
+    function pickBatch(n) {
+        const cand = pyqDatabase.filter(q => eligible(q) && !enrMap[q.id]).map((q, i) => [q, i]).sort((a, b) => (Number(b[0].year) - Number(a[0].year)) || (a[1] - b[1])).map(x => x[0]);
+        const out = [], used = new Set();
+        for (const q of cand) {
+            if (out.length >= n) break; if (used.has(q.id)) continue;
+            out.push(q); used.add(q.id);
+            if (q.theme) for (const r of cand) { if (out.length >= n) break; if (!used.has(r.id) && r.theme === q.theme && r.subject === q.subject) { out.push(r); used.add(r.id); } }   // keep one micro-theme together
+        }
+        return out;
+    }
+    function chatPrompt(batch) {
+        const L = ['A', 'B', 'C', 'D', 'E'];
+        const blocks = batch.map((q, i) => {
+            const ki = L.indexOf(String(q.officialKey || '').toUpperCase()), ex = window.explMap && explMap[q.id] && explMap[q.id].text || '';
+            const sib = sameTheme(q).filter(x => !batch.includes(x)).slice(0, 3).map(x => `${x.year}: ${short(x.question, 110)}`).join(' | ');
+            return `### QUESTION ${i + 1}  (${q.exam} ${q.year}; ${q.subject || ''} / ${q.theme || ''})
+${q.question}
+${q.options.map((o, k) => `(${L[k]}) ${o}`).join('\n')}
+OFFICIAL KEY: ${ki >= 0 ? `(${L[ki]}) ${q.options[ki]}` : 'not available'}
+${ex ? 'EXISTING EXPLANATION (fact source only, do not repeat): ' + short(ex, 700) + '\n' : ''}${sib ? 'Same micro-theme in other years: ' + sib + '\n' : ''}${subjectFrame(q)}`;
+        }).join('\n\n');
+        return `You are a senior UPSC Prelims mentor and an evaluator who knows exactly where UPSC sets traps. Below are ${batch.length} past-year questions (PYQs). The student already has an explanation and elimination logic for each, so DO NOT repeat them. Your job is DEEP ENRICHMENT: future-proof each micro-theme so that if UPSC asks a twisted version in the next Prelims, the student already has the peripheral hooks locked in. Be crisp, scannable, bullet-dense; no textbook paragraphs. Where several questions share one micro-theme, make each answer distinct (no copy-paste) but consistent.
+
+For EACH question write exactly these sections, plain text, each label on its own line followed by short "- " bullets, max about 200 words per question:
+TRAP: 1-2 lines. Why UPSC picked this item and the exact swap pattern used (adjacent dynasty swap, body / ministry swap, absolute modifier 'only/always', causal reversal, chronology flip, etc.).
+ANCHORS: 3-4 bullets. The parallel items from the same standard-book cluster that UPSC could ask next, each as "Item -> the 2-3 facts that identify it" (like a mini table).
+NEXT: 2-3 bullets. Facts about the WRONG / unasked options and neighbouring entities in the question (UPSC often turns last year's distractor into next year's direct question).
+TWINS: 1-2 bullets. Look-alike names / terms / places students mix up under exam pressure, with the one-line difference.
+HOOK: one short mnemonic or trigger line for a 3-second scan during rapid revision.
+TWIST: one line. How UPSC could ask this topic again in a changed form, and what the trap in it would be.
+Only state facts you are sure about (check them with your own search if you can); if unsure, leave that bullet out rather than guess.
+
+OUTPUT FORMAT (very important): reply with ONLY one JSON array inside a single \`\`\`json code block, nothing before or after it, with exactly ${batch.length} objects, in this form:
+[{"n": 1, "text": "TRAP: ...\\nANCHORS:\\n- ...\\nNEXT:\\n- ...\\nTWINS:\\n- ...\\nHOOK: ...\\nTWIST: ..."}, {"n": 2, "text": "..."}]
+"n" is the question number below. Inside "text" use \\n for new lines and avoid double quotes (use single quotes). No markdown symbols such as ** inside the text.
+
+${blocks}`;
+    }
+    async function copyText(t) { try { await navigator.clipboard.writeText(t); return true; } catch (e) { try { const ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch (x) { return false; } } }
+    window.enrCopyBatch = async function (quiet) {
+        const batch = pickBatch(batchSize());
+        if (!batch.length) { toast('All questions already have deep enrichment.'); return false; }
+        try { localStorage.setItem('enr_batch_ids', JSON.stringify(batch.map(q => q.id))); } catch (e) {}
+        const p = chatPrompt(batch), ok = await copyText(p);
+        if (ok) toast(`Prompt copied: ${batch.length} questions (${batch[0].year}${batch[batch.length - 1].year !== batch[0].year ? ' - ' + batch[batch.length - 1].year : ''}). Paste it into Gemini, copy the answer, then press "Paste & save".`);
+        else showPopup({ title: 'Copy this prompt', type: 'info', html: `<div class="text-xs mb-2">The browser blocked automatic copy. Select all and copy:</div><textarea readonly rows="14" style="width:100%;background:#000;color:#e5e7eb;border:1px solid #4b5563;border-radius:8px;padding:8px;font-size:12px;" onfocus="this.select()">${esc(p)}</textarea>` });
+        return ok;
+    };
+    function parseAnswer(raw) {
+        let s = String(raw || '').replace(/^\uFEFF/, '');
+        const f = s.match(/```(?:json)?\s*([\s\S]*?)```/i); if (f && f[1].includes('[')) s = f[1];
+        const a = s.indexOf('['), b = s.lastIndexOf(']'); if (a < 0 || b <= a) throw new Error('no JSON list found');
+        s = s.slice(a, b + 1);
+        let arr; try { arr = JSON.parse(s); } catch (e) { arr = JSON.parse(s.replace(/[\u201C\u201D]/g, '"').replace(/,\s*([\]}])/g, '$1').replace(/\r?\n(?=[^"]*"\s*[,}\]])/g, '\\n')); }
+        if (!Array.isArray(arr)) throw new Error('not a list');
+        return arr;
+    }
+    async function savePasted(raw) {
+        let ids = []; try { ids = JSON.parse(localStorage.getItem('enr_batch_ids') || '[]'); } catch (e) {}
+        const arr = parseAnswer(raw), saved = [], bad = [];
+        for (const it of arr) {
+            const n = parseInt(it && (it.n ?? it.number ?? it.id), 10), id = ids[n - 1], text = String(it && it.text || '').replace(/\*\*/g, '').replace(/\\n/g, '\n').trim();
+            const q = id && pyqDatabase.find(x => x.id === id);
+            if (!q || text.length < 40 || !/TRAP\s*:/i.test(text) || !/ANCHORS\s*:/i.test(text)) { bad.push(n || '?'); continue; }
+            await put({ id: q.id, text, model: 'chat-app', basis: basisOf(q), ts: Date.now() }); refreshBox(q.id); saved.push(n);
+        }
+        const missing = ids.map((_, i) => i + 1).filter(n => !saved.includes(n));
+        bar();
+        return { saved: saved.length, missing, bad, total: ids.length };
+    }
+    function reportAndNext(r) {
+        if (r.saved && !r.missing.length) { toast(`Saved ${r.saved} of ${r.total}. Next batch prompt copied - paste it into Gemini.`); }
+        else if (r.saved) toast(`Saved ${r.saved} of ${r.total}. Missing question number${r.missing.length > 1 ? 's' : ''}: ${r.missing.join(', ')}. They will be included in the next batch.`, true);
+        else toast('Nothing saved: the answer did not match the prompt. Check that Gemini replied with the JSON list.', true);
+    }
+    window.enrPasteSave = async function () {
+        let raw = '';
+        try { raw = await navigator.clipboard.readText(); } catch (e) { raw = ''; }
+        const run = async txt => { try { const r = await savePasted(txt); if (r.saved) { await window.enrCopyBatch(true); } reportAndNext(r); return r.saved > 0; } catch (e) { toast('Could not read that answer (' + e.message + '). Use the paste box.', true); return false; } };
+        if (raw && /\[/.test(raw) && await run(raw)) return;
+        showPopup({ title: 'Paste Gemini\'s answer', type: 'info', html: `<div class="text-xs mb-2">The clipboard did not hold a usable answer (or the browser blocked reading it). Paste the full answer here:</div><textarea id="enr-paste" rows="12" style="width:100%;background:#000;color:#e5e7eb;border:1px solid #4b5563;border-radius:8px;padding:8px;font-size:12px;"></textarea><button id="enr-paste-save" class="mt-2 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold">Save</button>`,
+            onOpen: (b, close) => { b.querySelector('#enr-paste-save').onclick = async () => { const t = b.querySelector('#enr-paste').value; close(); await run(t); }; } });
+    };
     window.enrTogglePause = function () { try { localStorage.setItem('enr_paused', isPaused() ? '0' : '1'); } catch (e) {} bar(); if (!isPaused()) kick(500); };
     window.enrExport = function () { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(Object.values(enrMap))], { type: 'application/json' })); a.download = `UPSC_DeepEnrichment_${new Date().toISOString().slice(0, 10)}.json`; a.click(); };
     async function tick() {
