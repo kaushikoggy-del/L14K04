@@ -5708,7 +5708,7 @@ ${SECTIONS}`;
         if (document.activeElement && (document.activeElement.id === 'enr-batch-n' || document.activeElement.id === 'enr-subject')) return;   // do not redraw while the number is typed or the subject list is open
         const all = pyqDatabase.filter(eligible), done = all.filter(q => enrMap[q.id] && (enrMap[q.id].v || 1) >= 2 || enrMap[q.id] && enrMap[q.id].edited).length, paused = isPaused();
         const yrs = all.map(q => Number(q.year)).filter(y => y > 0), top = yrs.length ? Math.max(...yrs) : '', low = yrs.length ? Math.min(...yrs) : '';
-        el.innerHTML = `<span><i class="fa-solid fa-layer-group text-amber-300"></i> Deep enrichment (${low || ''}-${top || ''}, newest first): <b class="text-amber-300">${done}</b> / ${all.length}</span><span class="text-gray-500">${esc(paused ? 'Paused' : lastMsg)}</span><span class="flex gap-3"><button type="button" onclick="enrTogglePause()" class="text-amber-300 hover:underline">${paused ? 'Resume' : 'Pause'}</button><button type="button" onclick="enrExport()" class="text-gray-300 hover:underline">Export</button><button type="button" onclick="document.getElementById('enr-import-input').click()" class="text-gray-300 hover:underline">Import</button><button type="button" onclick="enrClearAll()" class="text-rose-400 hover:underline">Delete all</button></span><span class="w-full flex flex-wrap items-center gap-3 pt-2 mt-1 border-t border-amber-500/20"><span class="text-amber-200 font-semibold">Use Gemini Pro / any chat app (no API key):</span><label class="flex items-center gap-1 text-gray-400">Subject <select id="enr-subject" onchange="enrSetSubject(this.value)" style="max-width:19rem" class="bg-black/40 border border-gray-600 rounded px-2 py-0.5 text-gray-200">${subjectOptions()}</select></label><label class="flex items-center gap-1 text-gray-400">Batch <input id="enr-batch-n" type="number" min="1" max="50" step="1" value="${batchSize()}" onchange="enrSetBatch(this.value)" onkeydown="event.stopPropagation()" class="w-16 bg-black/40 border border-gray-600 rounded px-2 py-0.5 text-gray-200 text-center"> questions <span class="text-gray-600">(1-50)</span></label><button type="button" onclick="enrCopyBatch()" style="background:#d97706;color:#fff" class="px-2 py-1 rounded hover:opacity-90 font-bold">1. Copy next batch prompt</button><button type="button" onclick="enrPasteSave()" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">2. Paste &amp; save answer</button>${lastSave ? `<span class="w-full ${lastSave.saved ? 'text-emerald-300' : 'text-rose-300'} font-semibold">${lastSave.saved ? '\u2713' : '\u2717'} Last paste (${new Date(lastSave.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}): ${lastSave.saved} of ${lastSave.total} saved${lastSave.missing && lastSave.missing.length ? '; missing question no. ' + lastSave.missing.join(', ') : ''}.</span>` : ''}<span class="text-gray-500">Paste the prompt in Gemini, copy its answer, then press 2. Press 1 again whenever you want the next batch.</span></span>`;
+        el.innerHTML = `<span><i class="fa-solid fa-layer-group text-amber-300"></i> Deep enrichment (${low || ''}-${top || ''}, newest first): <b class="text-amber-300">${done}</b> / ${all.length}</span><span class="text-gray-500">${esc(paused ? 'Paused' : lastMsg)}</span><span class="flex gap-3"><button type="button" onclick="enrTogglePause()" class="text-amber-300 hover:underline">${paused ? 'Resume' : 'Pause'}</button><button type="button" onclick="enrExport()" class="text-gray-300 hover:underline">Export</button><button type="button" onclick="document.getElementById('enr-import-input').click()" class="text-gray-300 hover:underline">Import</button><button type="button" onclick="enrClearAll()" class="text-rose-400 hover:underline">Delete all</button></span><span class="w-full flex flex-wrap items-center gap-3 pt-2 mt-1 border-t border-amber-500/20"><span class="text-amber-200 font-semibold">Use Gemini Pro / any chat app (no API key):</span><label class="flex items-center gap-1 text-gray-400">Subject <select id="enr-subject" onchange="enrSetSubject(this.value)" style="max-width:19rem" class="bg-black/40 border border-gray-600 rounded px-2 py-0.5 text-gray-200">${subjectOptions()}</select></label><label class="flex items-center gap-1 text-gray-400">Batch <input id="enr-batch-n" type="number" min="1" max="50" step="1" value="${batchSize()}" onchange="enrSetBatch(this.value)" onkeydown="event.stopPropagation()" class="w-16 bg-black/40 border border-gray-600 rounded px-2 py-0.5 text-gray-200 text-center"> questions <span class="text-gray-600">(1-50)</span></label><span class="text-gray-500">Three slots = three chat apps at the same time. Each slot gets its OWN set of questions, so nothing is repeated.</span></span>${slotsHtml()}`;
     }
     // ---------- Chat-app mode: copy a batch prompt -> paste into Gemini Pro / any chat -> "Paste & save" ----------
     const clampN = v => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.max(1, Math.min(50, n)) : 20; };
@@ -5738,16 +5738,40 @@ ${SECTIONS}`;
         Object.keys(stat).sort().forEach(sb => { const v = 'S:' + sb; h += `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(lab(sb, [stat[sb].t, stat[sb].l]))}</option>`; });
         return h;
     }
-    function pickBatch(n) {
+    // ---------- 3 parallel slots (e.g. Gemini, ChatGPT, Claude): each copy reserves its own questions ----------
+    const SLOTS = [[1, 'Gemini'], [2, 'ChatGPT'], [3, 'Claude']];
+    const lastSaves = {};
+    function slotIds(n) {
+        try { const v = localStorage.getItem('enr_slot_' + n); if (v !== null) return JSON.parse(v) || []; if (n === 1) return JSON.parse(localStorage.getItem('enr_batch_ids') || '[]') || []; } catch (e) {}
+        return [];
+    }
+    function setSlot(n, ids) { try { localStorage.setItem('enr_slot_' + n, JSON.stringify(ids || [])); if (n === 1) localStorage.removeItem('enr_batch_ids'); } catch (e) {} }
+    function heldByOthers(slot) {   // questions another slot has copied and is still waiting for
+        const out = new Set();
+        SLOTS.forEach(([n]) => { if (n !== slot) slotIds(n).forEach(id => { const q = pyqDatabase.find(x => x.id === id); if (q && needs(q)) out.add(id); }); });
+        return out;
+    }
+    function slotsHtml() {
+        return '<div class="w-full grid grid-cols-1 md:grid-cols-3 gap-2 pt-2">' + SLOTS.map(([n, name]) => {
+            const held = slotIds(n).map(id => pyqDatabase.find(x => x.id === id)).filter(q => q && needs(q)), ls = lastSaves[n];
+            const ys = held.map(q => Number(q.year)), rng = ys.length ? (Math.min(...ys) === Math.max(...ys) ? Math.min(...ys) : Math.min(...ys) + '-' + Math.max(...ys)) : '';
+            return `<div class="rounded-lg border border-gray-600 bg-black/20 p-2 space-y-1.5"><div class="font-bold text-amber-200">Slot ${n} &middot; ${name}</div><div class="flex flex-wrap gap-2"><button type="button" onclick="enrCopyBatch(${n})" style="background:#d97706;color:#fff" class="px-2 py-1 rounded hover:opacity-90 font-bold">Copy prompt</button><button type="button" onclick="enrPasteSave(${n})" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold">Paste &amp; save</button></div>`
+                + `<div class="text-[11px] text-gray-400">${held.length ? `Holding <b>${held.length}</b> questions (${rng}) until you paste ${name}'s answer. <button type="button" onclick="enrRelease(${n})" class="underline text-gray-300 hover:text-white">release</button>` : 'No batch copied yet.'}</div>`
+                + (ls ? `<div class="text-[11px] font-semibold ${ls.saved ? 'text-emerald-300' : 'text-rose-300'}">${ls.saved ? '\u2713' : '\u2717'} ${new Date(ls.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}: ${ls.saved} of ${ls.total} saved${ls.missing && ls.missing.length ? '; missing no. ' + ls.missing.join(', ') : ''}</div>` : '') + '</div>';
+        }).join('') + '</div>';
+    }
+    window.enrRelease = function (n) { setSlot(n, []); bar(); toast(`Slot ${n} released: its questions are free for any slot again.`); };
+    function pickBatch(n, slot) {
+        const excl = heldByOthers(slot || 1);
         const subs = subjectList(subjectChoice());
         if (subs) {   // one subject (or a group such as History): every micro-theme stays together, newest year first inside a theme
             const groups = new Map();
-            pyqDatabase.filter(q => eligible(q) && needs(q) && subs.includes(q.subject || 'Miscellaneous')).forEach(q => { const k = (q.subject || '') + '|' + (q.theme || '(no micro-theme)'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(q); });
+            pyqDatabase.filter(q => eligible(q) && needs(q) && !excl.has(q.id) && subs.includes(q.subject || 'Miscellaneous')).forEach(q => { const k = (q.subject || '') + '|' + (q.theme || '(no micro-theme)'); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(q); });
             const order = Array.from(groups.values()).map(g => g.sort((a, b) => Number(b.year) - Number(a.year))).sort((a, b) => (Number(b[0].year) - Number(a[0].year)) || String(a[0].theme || '').localeCompare(String(b[0].theme || '')));
             return [].concat(...order).slice(0, n);
         }
         // strictly newest year first (2026, then 2025, ...); inside one year the questions of a micro-theme stay together
-        const cand = pyqDatabase.filter(q => eligible(q) && needs(q)).map((q, i) => [q, i]).sort((a, b) => (Number(b[0].year) - Number(a[0].year)) || (a[1] - b[1])).map(x => x[0]);
+        const cand = pyqDatabase.filter(q => eligible(q) && needs(q) && !excl.has(q.id)).map((q, i) => [q, i]).sort((a, b) => (Number(b[0].year) - Number(a[0].year)) || (a[1] - b[1])).map(x => x[0]);
         const out = [], used = new Set();
         for (const q of cand) {
             if (out.length >= n) break; if (used.has(q.id)) continue;
@@ -5779,12 +5803,13 @@ ${plain ? `OUTPUT FORMAT: reply with ONLY the six sections (TRAP, ANCHORS, NEXT,
 ${blocks}`;
     }
     async function copyText(t) { try { await navigator.clipboard.writeText(t); return true; } catch (e) { try { const ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch (x) { return false; } } }
-    window.enrCopyBatch = async function (quiet) {
-        const batch = pickBatch(batchSize());
+    window.enrCopyBatch = async function (slot) {
+        slot = [1, 2, 3].includes(slot) ? slot : 1; const sname = SLOTS[slot - 1][1];
+        const batch = pickBatch(batchSize(), slot);
         if (!batch.length) { toast(subjectChoice() === 'ALL' ? 'All questions already have deep enrichment.' : `All ${subjectLabel(subjectChoice())} questions already have deep enrichment. Choose another subject.`); return false; }
-        try { localStorage.setItem('enr_batch_ids', JSON.stringify(batch.map(q => q.id))); } catch (e) {}
-        const p = chatPrompt(batch), ok = await copyText(p);
-        if (ok) toast(`Prompt copied: ${batch.length} ${subjectChoice() === 'ALL' ? '' : subjectLabel(subjectChoice()) + ' '}questions (${(() => { const ys = batch.map(q => Number(q.year)), a = Math.min(...ys), z = Math.max(...ys); return a === z ? a : a + ' - ' + z; })()}). Paste it into Gemini, copy the answer, then press "Paste & save".`);
+        setSlot(slot, batch.map(q => q.id));
+        const p = chatPrompt(batch), ok = await copyText(p); bar();
+        if (ok) toast(`Slot ${slot} (${sname}) prompt copied: ${batch.length} ${subjectChoice() === 'ALL' ? '' : subjectLabel(subjectChoice()) + ' '}questions (${(() => { const ys = batch.map(q => Number(q.year)), a = Math.min(...ys), z = Math.max(...ys); return a === z ? a : a + ' - ' + z; })()}). Paste it into ${sname}, copy its answer, then press Slot ${slot}'s "Paste & save".`);
         else showPopup({ title: 'Copy this prompt', type: 'info', html: `<div class="text-xs mb-2">The browser blocked automatic copy. Select all and copy:</div><textarea readonly rows="14" style="width:100%;background:#000;color:#e5e7eb;border:1px solid #4b5563;border-radius:8px;padding:8px;font-size:12px;" onfocus="this.select()">${esc0(p)}</textarea>` });
         return ok;
     };
@@ -5816,8 +5841,8 @@ ${blocks}`;
         t = t.replace(/^[ \t]*[-*#>•]*[ \t]*(TRAP|ANCHORS|NEXT|TWINS|HOOK|TWIST|SRC)[ \t]*:[ \t]*/gim, (m0, k) => k.toUpperCase() + ': ');   // "- Trap :" / "## TWIST:" -> "TRAP: "
         return t.replace(/^[ \t]*\*[ \t]+/gm, '- ').trim();
     }
-    async function savePasted(raw) {
-        let ids = []; try { ids = JSON.parse(localStorage.getItem('enr_batch_ids') || '[]'); } catch (e) {}
+    async function savePasted(raw, slot) {
+        const ids = slotIds(slot || 1);
         const arr = parseAnswer(raw), saved = [], bad = [];
         for (const it of arr) {
             const n = parseInt(it && (it.n ?? it.number ?? it.id), 10), id = ids[n - 1], text = normText(it && it.text);
@@ -5826,21 +5851,24 @@ ${blocks}`;
             await put({ id: q.id, text, model: 'chat-app', basis: basisOf(q), v: 2, ts: Date.now() }); refreshBox(q.id); saved.push(n);
         }
         const missing = ids.map((_, i) => i + 1).filter(n => !saved.includes(n));
+        if (saved.length) setSlot(slot || 1, []);   // done with this batch: anything missing goes back into the pool
         bar();
         return { saved: saved.length, missing, bad, total: ids.length };
     }
-    function reportAndNext(r) {
-        lastSave = { ts: Date.now(), saved: r.saved, total: r.total, missing: r.missing }; bar();
-        if (r.saved && !r.missing.length) { toast(`Saved ${r.saved} of ${r.total}. Press "1. Copy next batch prompt" whenever you are ready for the next batch.`); }
-        else if (r.saved) toast(`Saved ${r.saved} of ${r.total}. Missing question number${r.missing.length > 1 ? 's' : ''}: ${r.missing.join(', ')}. They will come again in the next batch (press "1. Copy next batch prompt" when ready).`, true);
-        else toast('Nothing saved: the answer did not match the prompt. Check that Gemini replied with the JSON list.', true);
+    function reportAndNext(r, slot) {
+        slot = slot || 1; const sname = SLOTS[slot - 1][1];
+        lastSaves[slot] = { ts: Date.now(), saved: r.saved, total: r.total, missing: r.missing }; bar();
+        if (r.saved && !r.missing.length) toast(`Slot ${slot} (${sname}): saved ${r.saved} of ${r.total}. Press Slot ${slot}'s "Copy prompt" whenever you are ready for its next batch.`);
+        else if (r.saved) toast(`Slot ${slot} (${sname}): saved ${r.saved} of ${r.total}. Missing question number${r.missing.length > 1 ? 's' : ''}: ${r.missing.join(', ')}. They go back into the pool and will come again in a later batch.`, true);
+        else toast(`Slot ${slot} (${sname}): nothing saved - the answer did not match this slot's prompt. Check that you pasted the answer of the prompt copied from Slot ${slot}.`, true);
     }
-    window.enrPasteSave = async function () {
+    window.enrPasteSave = async function (slot) {
+        slot = [1, 2, 3].includes(slot) ? slot : 1; const sname = SLOTS[slot - 1][1];
         let raw = '';
         try { raw = await navigator.clipboard.readText(); } catch (e) { raw = ''; }
-        const run = async txt => { try { const r = await savePasted(txt); reportAndNext(r); return r.saved > 0; } catch (e) { toast('Could not read that answer (' + e.message + '). Use the paste box.', true); return false; } };
+        const run = async txt => { try { const r = await savePasted(txt, slot); reportAndNext(r, slot); return r.saved > 0; } catch (e) { toast('Could not read that answer (' + e.message + '). Use the paste box.', true); return false; } };
         if (raw && /\[/.test(raw) && await run(raw)) return;
-        showPopup({ title: 'Paste Gemini\'s answer', type: 'info', html: `<div class="text-xs mb-2">The clipboard did not hold a usable answer (or the browser blocked reading it). Paste the full answer here:</div><textarea id="enr-paste" rows="12" style="width:100%;background:#000;color:#e5e7eb;border:1px solid #4b5563;border-radius:8px;padding:8px;font-size:12px;"></textarea><button id="enr-paste-save" class="mt-2 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold">Save</button>`,
+        showPopup({ title: `Slot ${slot}: paste ${sname}'s answer`, type: 'info', html: `<div class="text-xs mb-2">The clipboard did not hold a usable answer (or the browser blocked reading it). Paste the full answer here:</div><textarea id="enr-paste" rows="12" style="width:100%;background:#000;color:#e5e7eb;border:1px solid #4b5563;border-radius:8px;padding:8px;font-size:12px;"></textarea><button id="enr-paste-save" class="mt-2 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold">Save</button>`,
             onOpen: (b, close) => { b.querySelector('#enr-paste-save').onclick = async () => { const t = b.querySelector('#enr-paste').value; close(); await run(t); }; } });
     };
     // one question: copy a prompt, open Gemini in a new tab; later paste the answer back onto the same card
@@ -5873,8 +5901,8 @@ ${blocks}`;
                 b.querySelector('#enr-del-all').onclick = async () => {
                     Object.keys(enrMap).forEach(k => delete enrMap[k]);
                     if (idb) { await new Promise(res => { try { const tx = idb.transaction('e', 'readwrite'); tx.objectStore('e').clear(); tx.oncomplete = res; tx.onerror = res; } catch (e) { res(); } }); }
-                    try { localStorage.removeItem('enr_batch_ids'); } catch (e) {}
-                    lastSave = null; skip.clear();
+                    try { ['enr_batch_ids', 'enr_slot_1', 'enr_slot_2', 'enr_slot_3'].forEach(k => localStorage.removeItem(k)); } catch (e) {}
+                    lastSave = null; Object.keys(lastSaves).forEach(k => delete lastSaves[k]); skip.clear();
                     document.querySelectorAll('[id^="enr-"]').forEach(el => { const id = el.id.slice(4), q = pyqDatabase.find(x => x.id === id); if (q && el.className && /leading-relaxed/.test(el.className)) el.outerHTML = enrBoxHtml(q); });
                     bar(); close(); toast(`Deleted ${n} deep enrichments. Start again with "1. Copy next batch prompt".`);
                 };
