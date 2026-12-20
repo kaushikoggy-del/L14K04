@@ -6042,7 +6042,7 @@ ${blocks}`;
         const col = c.d < 0 ? '#9ca3af' : color;
         const sec = secsToMidnight(now), clock = `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec % 3600 / 60))}:${pad(sec % 60)}`;
         const big = c.d < 0 ? 'Done' : c.d === 0 ? 'TODAY' : c.d;
-        return `<span class="flex items-center gap-2"><span class="font-bold" style="color:${col}">${name} <span class="font-normal" style="color:${col};opacity:.75">${nice(c.t)}</span></span><span style="color:${col};font-size:20px;font-weight:800;line-height:1">${big}</span>${c.d > 0 ? `<span class="text-gray-400">day${c.d === 1 ? '' : 's'} left</span><span class="text-gray-500" title="time until the number drops by one">&middot; ${c.d - 1 > 0 ? 'turns ' + (c.d - 1) + ' in ' : 'exam day in '}<span style="font-variant-numeric:tabular-nums">${clock}</span></span>` : ''}</span>`;
+        return `<span class="flex items-center gap-2"><span class="font-bold" style="color:${col}">${name}</span><span style="color:${col};font-size:20px;font-weight:800;line-height:1">${big}</span>${c.d > 0 ? `<span class="text-gray-400">day${c.d === 1 ? '' : 's'} left</span><span class="text-gray-500" title="time until the number drops by one">&middot; ${c.d - 1 > 0 ? 'turns ' + (c.d - 1) + ' in ' : 'exam day in '}<span style="font-variant-numeric:tabular-nums">${clock}</span></span>` : ''}</span>`;
     }
     function tick() {
         const now = new Date(), el = document.getElementById('cd-strip');
