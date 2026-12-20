@@ -268,7 +268,7 @@
 <body class="theme-warm-dark min-h-screen flex flex-col text-sm">
 
     <!-- TOP HEADER -->
-    <div id="focus-bar"><span><b id="focus-count" class="text-amber-400"></b> questions (selected filters)</span><span class="flex items-center gap-3"><span class="text-gray-400">Press <kbd class="px-1.5 py-0.5 border border-gray-500 rounded">Esc</kbd> to go back</span><button type="button" onclick="togglePyqFocus(false)" class="px-2 py-1 rounded bg-amber-600 text-white font-bold">Exit</button></span></div>
+    <div id="focus-bar"><span><b id="focus-count" class="text-amber-400"></b> questions (selected filters) <span id="focus-cd" class="ml-4 text-gray-400"></span></span><span class="flex items-center gap-3"><span class="text-gray-400">Press <kbd class="px-1.5 py-0.5 border border-gray-500 rounded">Esc</kbd> to go back</span><button type="button" onclick="togglePyqFocus(false)" class="px-2 py-1 rounded bg-amber-600 text-white font-bold">Exit</button></span></div>
     <header class="bg-card border-b border-gray-700/50 sticky top-0 z-30 shadow-md">
         <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
             <!-- App Title -->
@@ -347,6 +347,8 @@
                 </div>
             </div>
         </div>
+        <!-- EXAM COUNTDOWN (always visible, every tab) -->
+        <div id="cd-strip" class="border-t border-gray-700/50 bg-black/20 px-4 py-1.5 flex flex-wrap items-center justify-center gap-x-8 gap-y-1 font-sans text-xs"></div>
     </header>
 
     <!-- MAIN CONTENT AREA -->
@@ -6016,6 +6018,48 @@ ${blocks}`;
     }
     window.toggleSplitView = function () { try { localStorage.setItem('pyq_split', isOn() ? '0' : '1'); } catch (e) {} apply(); };
     document.addEventListener('DOMContentLoaded', () => { apply(); try { window.matchMedia('(min-width: 820px)').addEventListener('change', reset); } catch (e) {} });
+})();
+</script>
+
+<script>
+// ===== EXAM COUNTDOWN: Prelims + Mains, days left is recomputed from today's date, so it is always right =====
+(function () {
+    const KEY = 'upsc_countdown_v1', DEF = { prelims: '2027-05-23', mains: '2027-08-20' };
+    let cfg = Object.assign({}, DEF);
+    try { Object.assign(cfg, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+    const pad = n => String(n).padStart(2, '0');
+    const parse = iso => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };   // local midnight
+    const nice = d => d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    function calc(iso, now) {
+        const t = parse(iso); if (!t) return null;
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        return { d: Math.round((t - today) / 86400000), t };
+    }
+    const secsToMidnight = now => { const m = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1); return Math.max(0, Math.floor((m - now) / 1000)); };
+    function chip(name, color, iso, now) {
+        const c = calc(iso, now);
+        if (!c) return `<span class="text-gray-500">${name}: set a date</span>`;
+        const near = c.d >= 0 && c.d <= 30, col = c.d < 0 ? '#9ca3af' : near ? '#fb7185' : color;
+        const sec = secsToMidnight(now), clock = `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec % 3600 / 60))}:${pad(sec % 60)}`;
+        const big = c.d < 0 ? 'Done' : c.d === 0 ? 'TODAY' : c.d;
+        return `<span class="flex items-center gap-2"><span class="text-gray-400 font-semibold">${name} <span class="text-gray-500 font-normal">${nice(c.t)}</span></span><span style="color:${col};font-size:20px;font-weight:800;line-height:1">${big}</span>${c.d > 0 ? `<span class="text-gray-400">day${c.d === 1 ? '' : 's'} left</span><span class="text-gray-500" title="time until the number drops by one">&middot; ${c.d - 1 > 0 ? 'turns ' + (c.d - 1) + ' in ' : 'exam day in '}<span style="font-variant-numeric:tabular-nums">${clock}</span></span>` : ''}</span>`;
+    }
+    function tick() {
+        const now = new Date(), el = document.getElementById('cd-strip');
+        if (el && !el.dataset.edit) el.innerHTML = chip('Prelims', '#fcd34d', cfg.prelims, now) + chip('Mains', '#6ee7b7', cfg.mains, now) + '<button type="button" onclick="cdEdit()" title="Change the exam dates" class="text-gray-500 hover:text-amber-300"><i class="fa-solid fa-pen"></i></button>';
+        const f = document.getElementById('focus-cd');
+        if (f) { const a = calc(cfg.prelims, now), b = calc(cfg.mains, now); f.textContent = (a ? 'Prelims ' + (a.d >= 0 ? a.d + 'd' : 'done') : '') + (b ? '  |  Mains ' + (b.d >= 0 ? b.d + 'd' : 'done') : ''); }
+    }
+    window.cdEdit = function () {
+        showPopup({ title: 'Exam dates', type: 'info', html: `<div class="space-y-3 text-sm"><label class="block">Prelims date <input id="cd-p" type="date" value="${cfg.prelims}" class="ml-2 bg-black/40 border border-gray-600 rounded px-2 py-1 text-gray-100"></label><label class="block">Mains date <input id="cd-m" type="date" value="${cfg.mains}" class="ml-2 bg-black/40 border border-gray-600 rounded px-2 py-1 text-gray-100"></label><div class="flex gap-2 pt-1"><button id="cd-save" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold">Save</button><button id="cd-reset" class="px-3 py-1.5 border border-gray-500 text-gray-200 rounded-lg text-xs font-bold">Reset to 23 May / 20 Aug 2027</button></div></div>`,
+            onOpen: (b, close) => {
+                const save = c => { cfg = c; try { localStorage.setItem(KEY, JSON.stringify(cfg)); } catch (e) {} close(); tick(); };
+                b.querySelector('#cd-save').onclick = () => { const p = b.querySelector('#cd-p').value, m = b.querySelector('#cd-m').value; save({ prelims: parse(p) ? p : cfg.prelims, mains: parse(m) ? m : cfg.mains }); };
+                b.querySelector('#cd-reset').onclick = () => save(Object.assign({}, DEF));
+            } });
+    };
+    window.cdDays = () => ({ prelims: (calc(cfg.prelims, new Date()) || {}).d, mains: (calc(cfg.mains, new Date()) || {}).d });
+    tick(); setInterval(tick, 1000);
 })();
 </script>
 
