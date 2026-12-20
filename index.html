@@ -270,6 +270,8 @@
     <!-- TOP HEADER -->
     <div id="focus-bar"><span><b id="focus-count" class="text-amber-400"></b> questions (selected filters) <span id="focus-cd" class="ml-4 text-gray-400"></span></span><span class="flex items-center gap-3"><span class="text-gray-400">Press <kbd class="px-1.5 py-0.5 border border-gray-500 rounded">Esc</kbd> to go back</span><button type="button" onclick="togglePyqFocus(false)" class="px-2 py-1 rounded bg-amber-600 text-white font-bold">Exit</button></span></div>
     <header class="bg-card border-b border-gray-700/50 sticky top-0 z-30 shadow-md">
+        <!-- EXAM COUNTDOWN (very top, every tab) -->
+        <div id="cd-strip" class="border-b border-gray-700/50 bg-black/30 px-4 py-1 flex flex-wrap items-center justify-center gap-x-8 gap-y-0.5 font-sans text-xs"></div>
         <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
             <!-- App Title -->
             <div class="flex items-center space-x-3">
@@ -347,8 +349,6 @@
                 </div>
             </div>
         </div>
-        <!-- EXAM COUNTDOWN (always visible, every tab) -->
-        <div id="cd-strip" class="border-t border-gray-700/50 bg-black/20 px-4 py-1.5 flex flex-wrap items-center justify-center gap-x-8 gap-y-1 font-sans text-xs"></div>
     </header>
 
     <!-- MAIN CONTENT AREA -->
@@ -6039,14 +6039,14 @@ ${blocks}`;
     function chip(name, color, iso, now) {
         const c = calc(iso, now);
         if (!c) return `<span class="text-gray-500">${name}: set a date</span>`;
-        const near = c.d >= 0 && c.d <= 30, col = c.d < 0 ? '#9ca3af' : near ? '#fb7185' : color;
+        const col = c.d < 0 ? '#9ca3af' : color;
         const sec = secsToMidnight(now), clock = `${pad(Math.floor(sec / 3600))}:${pad(Math.floor(sec % 3600 / 60))}:${pad(sec % 60)}`;
         const big = c.d < 0 ? 'Done' : c.d === 0 ? 'TODAY' : c.d;
-        return `<span class="flex items-center gap-2"><span class="text-gray-400 font-semibold">${name} <span class="text-gray-500 font-normal">${nice(c.t)}</span></span><span style="color:${col};font-size:20px;font-weight:800;line-height:1">${big}</span>${c.d > 0 ? `<span class="text-gray-400">day${c.d === 1 ? '' : 's'} left</span><span class="text-gray-500" title="time until the number drops by one">&middot; ${c.d - 1 > 0 ? 'turns ' + (c.d - 1) + ' in ' : 'exam day in '}<span style="font-variant-numeric:tabular-nums">${clock}</span></span>` : ''}</span>`;
+        return `<span class="flex items-center gap-2"><span class="font-bold" style="color:${col}">${name} <span class="font-normal" style="color:${col};opacity:.75">${nice(c.t)}</span></span><span style="color:${col};font-size:20px;font-weight:800;line-height:1">${big}</span>${c.d > 0 ? `<span class="text-gray-400">day${c.d === 1 ? '' : 's'} left</span><span class="text-gray-500" title="time until the number drops by one">&middot; ${c.d - 1 > 0 ? 'turns ' + (c.d - 1) + ' in ' : 'exam day in '}<span style="font-variant-numeric:tabular-nums">${clock}</span></span>` : ''}</span>`;
     }
     function tick() {
         const now = new Date(), el = document.getElementById('cd-strip');
-        if (el && !el.dataset.edit) el.innerHTML = chip('Prelims', '#fcd34d', cfg.prelims, now) + chip('Mains', '#6ee7b7', cfg.mains, now) + '<button type="button" onclick="cdEdit()" title="Change the exam dates" class="text-gray-500 hover:text-amber-300"><i class="fa-solid fa-pen"></i></button>';
+        if (el && !el.dataset.edit) el.innerHTML = chip('Prelims', '#ef4444', cfg.prelims, now) + chip('Mains', '#22c55e', cfg.mains, now) + '<button type="button" onclick="cdEdit()" title="Change the exam dates" class="text-gray-500 hover:text-amber-300"><i class="fa-solid fa-pen"></i></button>';
         const f = document.getElementById('focus-cd');
         if (f) { const a = calc(cfg.prelims, now), b = calc(cfg.mains, now); f.textContent = (a ? 'Prelims ' + (a.d >= 0 ? a.d + 'd' : 'done') : '') + (b ? '  |  Mains ' + (b.d >= 0 ? b.d + 'd' : 'done') : ''); }
     }
