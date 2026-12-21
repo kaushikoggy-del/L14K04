@@ -569,7 +569,14 @@
 
                         <!-- 2. EXAM YEAR INPUT -->
                         <div id="csat-import-hint" class="hidden sm:col-span-2 rounded-lg border border-sky-500/40 bg-sky-950/30 px-3 py-2 text-[11px] text-sky-200">
-                            <b>CSAT mode:</b> the AI saves each passage / data table together with its questions (the same passage is attached to every question of that set) and tags the type (Comprehension, Reasoning, Numeracy, Data Interpretation, Decision Making). Upload the full paper or one passage set at a time. If a page break cuts a passage, check the passage box in the preview before saving.
+                            <b>CSAT mode:</b> the AI saves each passage / data table together with its questions (the same passage is attached to every question of that set) and tags the type (Comprehension, Reasoning, Numeracy, Data Interpretation, Decision Making). Upload the full paper or one passage set at a time.
+                            <div class="mt-2 flex flex-wrap items-center gap-2"><label class="font-semibold text-sky-100">Import only:</label>
+                            <select id="csat-only" class="bg-black/40 border border-sky-500/40 rounded px-2 py-1 text-xs text-gray-100">
+                                <option value="all">All types</option>
+                                <option value="comp">Reading Comprehension only (skip maths, reasoning, DI, decision making)</option>
+                                <option value="comp_dm">Comprehension + Decision Making</option>
+                                <option value="nonmath">Everything except Numeracy and Data Interpretation</option>
+                            </select></div> If a page break cuts a passage, check the passage box in the preview before saving.
                         </div>
                         <div>
                             <label class="block text-xs font-semibold text-gray-300 mb-1">Exam Year *</label>
@@ -2615,6 +2622,9 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
 
                 // Compact verbatim prompt (supports both standard papers & inline-answer compilations)
                 const isCsatImp = /csat/i.test(String(exam));
+                const csatOnlySel = isCsatImp ? ((document.getElementById('csat-only') || {}).value || 'all') : 'all';
+                const csatKeep = sub => csatOnlySel === 'all' || (csatOnlySel === 'comp' && /Comprehension/.test(sub)) || (csatOnlySel === 'comp_dm' && /Comprehension|Decision/.test(sub)) || (csatOnlySel === 'nonmath' && !/Numeracy|Data Interpretation/.test(sub));
+                const csatOnlyLine = csatOnlySel === 'all' ? '' : '\n- IMPORT ONLY ' + ({ comp: 'READING COMPREHENSION (passage-based questions, including English comprehension)', comp_dm: 'READING COMPREHENSION and DECISION MAKING questions', nonmath: 'questions that are NOT numeracy or data interpretation' })[csatOnlySel] + '. SKIP every other question completely; if this batch has none, return [].';
                 const csatThemes = Object.entries(TAXONOMY).filter(([k]) => /^CSAT/.test(k)).map(([k, v]) => `${k}: ${v.join(', ')}`).join('\n');
                 const buildPromptCsat = (extraContent = '') => `Extract EVERY UPSC CSAT (Civil Services Aptitude Test, Paper II) MCQ in this batch 100% VERBATIM as a JSON array.
 Subject (use EXACTLY one of these) and its micro-themes (pick the closest, or write a short theme of your own):
@@ -2628,7 +2638,7 @@ CRITICAL RULES:
 - Questions with no shared text (numeracy, reasoning, single statements): "passage":"" and keep every statement / condition / conclusion verbatim inside "question".
 - Keep numbered statements (1., 2., 3.), conclusions, arrangements and conditions verbatim. Keep math symbols, fractions and units exactly as printed.
 - If an answer is printed or highlighted (e.g. "Ans: B"), capture its uppercase letter in "officialKey" and do NOT leave it inside "question" or "options".
-- Return ONLY a valid JSON array, no markdown or commentary.
+- Return ONLY a valid JSON array, no markdown or commentary.${csatOnlyLine}
 ${extraContent}`;
                 const buildPrompt = (extraContent = '') => isCsatImp ? buildPromptCsat(extraContent) : `Extract EVERY UPSC MCQ printed in this batch 100% VERBATIM as a JSON array.
 Subjects: Polity, Economics, Geography, Modern History, Environment, Int. Relations, Governance, Arts & Culture, Science & Tech, Ancient & Medieval, Miscellaneous.
@@ -2698,7 +2708,7 @@ ${extraContent}`;
 
                             const mainText = pageTexts.slice(startPage - 1, endPage).join(' ');
                             const expectQs = (mainText.match(/(?:^|\s)(?:Q\.?\s*)?\d{1,3}\s*[.)]\s+\S/gi) || []).length >= 3;
-                            const resItems = await safeBatch([{ text: buildPrompt(chunkText) }], batchLabel, expectQs);
+                            const resItems = await safeBatch([{ text: buildPrompt(chunkText) }], batchLabel, expectQs && !(isCsatImp && csatOnlySel !== 'all'));
                             console.log(`[PYQ import] ${batchLabel}: ${resItems.length} questions (expectQs=${expectQs})`);
                             allParsed.push(...resItems);
                         } else {
@@ -2763,6 +2773,7 @@ ${extraContent}`;
                     const parsedNum = parseInt(String(item.qNum ?? '').replace(/^Q\.?\s*/i, ''), 10);
                     const qNum = (!isNaN(parsedNum) && parsedNum > 0) ? parsedNum : (idx + 1000);
                     if (seen.has(qNum)) continue;
+                    if (isCsatImp && !csatKeep(csatSubjectFix(item.subject, !!String(item.passage || '').trim()))) continue;
 
                     if (Object.keys(keyMap).length >= 40 && !(qNum in keyMap)) {
                         ignoredItems.push(qNum >= 1000 ? '?' : qNum);
