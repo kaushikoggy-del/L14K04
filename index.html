@@ -365,6 +365,7 @@
                         <select id="filter-exam" onchange="applyFilters()" class="w-full bg-black/30 border border-gray-600 rounded-lg px-3 py-2 text-xs text-gray-200 focus:outline-none focus:border-amber-500">
                             <option value="ALL">All UPSC Exams</option>
                             <option value="UPSC CSE">UPSC CSE</option>
+                            <option value="UPSC CSE CSAT">UPSC CSE CSAT (Paper II)</option>
                             <option value="UPSC CAPF">UPSC CAPF</option>
                             <option value="UPSC CDS 1">UPSC CDS 1</option>
                             <option value="UPSC CDS 2">UPSC CDS 2</option>
@@ -433,6 +434,13 @@
                             <option value="Science & Tech">Science & Tech</option>
                             <option value="Ancient & Medieval">Ancient & Medieval</option>
                             <option value="Miscellaneous">Miscellaneous</option>
+                            <option value="CSAT Reading Comprehension">CSAT: Reading Comprehension</option>
+                            <option value="CSAT Logical Reasoning">CSAT: Logical Reasoning</option>
+                            <option value="CSAT Analytical Reasoning">CSAT: Analytical Reasoning</option>
+                            <option value="CSAT Numeracy">CSAT: Numeracy</option>
+                            <option value="CSAT Data Interpretation">CSAT: Data Interpretation</option>
+                            <option value="CSAT Decision Making">CSAT: Decision Making</option>
+                            <option value="CSAT English Comprehension">CSAT: English Comprehension</option>
                         </select>
                     </div>
 
@@ -541,8 +549,9 @@
                         <!-- 1. EXAM NAME SELECTOR (COMPLETE 13 EXAMS LIST) -->
                         <div>
                             <label class="block text-xs font-semibold text-gray-300 mb-1">Exam Name *</label>
-                            <select id="import-exam-name" class="w-full bg-black/40 border border-gray-600 rounded-lg px-3 py-2 text-xs text-gray-100 focus:outline-none focus:border-amber-500">
+                            <select id="import-exam-name" onchange="csatImportHint()" class="w-full bg-black/40 border border-gray-600 rounded-lg px-3 py-2 text-xs text-gray-100 focus:outline-none focus:border-amber-500">
                                 <option value="UPSC CSE">UPSC CSE</option>
+                                <option value="UPSC CSE CSAT">UPSC CSE CSAT (Paper II)</option>
                                 <option value="UPSC CAPF">UPSC CAPF</option>
                                 <option value="UPSC CDS 1">UPSC CDS 1</option>
                                 <option value="UPSC CDS 2">UPSC CDS 2</option>
@@ -559,6 +568,9 @@
                         </div>
 
                         <!-- 2. EXAM YEAR INPUT -->
+                        <div id="csat-import-hint" class="hidden sm:col-span-2 rounded-lg border border-sky-500/40 bg-sky-950/30 px-3 py-2 text-[11px] text-sky-200">
+                            <b>CSAT mode:</b> the AI saves each passage / data table together with its questions (the same passage is attached to every question of that set) and tags the type (Comprehension, Reasoning, Numeracy, Data Interpretation, Decision Making). Upload the full paper or one passage set at a time. If a page break cuts a passage, check the passage box in the preview before saving.
+                        </div>
                         <div>
                             <label class="block text-xs font-semibold text-gray-300 mb-1">Exam Year *</label>
                             <input type="number" id="import-exam-year" value="2024" min="1990" max="2030" class="w-full bg-black/40 border border-gray-600 rounded-lg px-3 py-2 text-xs text-gray-100 focus:outline-none focus:border-amber-500">
@@ -1156,8 +1168,42 @@
             "Arts & Culture": ["Indian Architecture & Temples", "Sculpture & Pottery", "Classical & Folk Dances", "Music & Performing Arts", "Indian Paintings", "Literature & Languages", "Philosophies & Religions", "Fairs, Festivals & Crafts"],
             "Science & Tech": ["Space Tech & ISRO", "Biotechnology & Genetics", "Defense Technology", "IT, AI & Computing", "Nanotechnology", "Health & Diseases", "Physics & Chemistry Applications"],
             "Ancient & Medieval": ["Indus Valley Civilization", "Vedic Period", "Buddhism & Jainism", "Mauryan Empire", "Gupta Age", "South Indian Kingdoms", "Delhi Sultanate", "Mughal Empire", "Bhakti & Sufi Movements", "Vijayanagara Empire"],
-            "Miscellaneous": ["Reports & Indices", "Awards & Honours", "Important Days & Dates", "Sports & Personalities"]
+            "Miscellaneous": ["Reports & Indices", "Awards & Honours", "Important Days & Dates", "Sports & Personalities"],
+            "CSAT Reading Comprehension": ["Main Idea & Central Theme", "Inference & Implication", "Author's Tone & Attitude", "Assumption from Passage", "Strengthen / Weaken the Argument", "Vocabulary in Context", "Factual / Direct Question"],
+            "CSAT Logical Reasoning": ["Syllogism", "Statement & Conclusions", "Statement & Assumptions", "Statement & Course of Action", "Strong & Weak Arguments", "Venn Diagrams & Set Logic", "Analogy & Classification", "Critical Reasoning", "Truth-teller / Liar & Logical Puzzles"],
+            "CSAT Analytical Reasoning": ["Seating & Linear Arrangement", "Circular Arrangement", "Blood Relations", "Direction Sense", "Series & Patterns", "Coding-Decoding", "Clocks & Calendars", "Ranking & Order", "Puzzles & Scheduling", "Cubes & Dice"],
+            "CSAT Numeracy": ["Number System & Divisibility", "HCF & LCM", "Percentage", "Profit, Loss & Discount", "Ratio & Proportion", "Averages & Mixtures", "Simple & Compound Interest", "Time & Work", "Time, Speed & Distance", "Algebra & Equations", "Permutation, Combination & Probability", "Mensuration & Geometry", "Age Problems"],
+            "CSAT Data Interpretation": ["Tables", "Bar & Line Graphs", "Pie Charts", "Data Sufficiency", "Mixed / Caselet Data"],
+            "CSAT Decision Making": ["Administrative Dilemma", "Ethical Dilemma", "Interpersonal Skills & Communication", "Problem Solving"],
+            "CSAT English Comprehension": ["Passage (English)", "Vocabulary & Grammar"]
         };
+        // ===== CSAT (Paper II) helpers =====
+        const CSAT_EXAM = 'UPSC CSE CSAT';
+        function isCsat(q) { return !!q && (q.exam === CSAT_EXAM || /csat/i.test(String(q.exam || ''))); }
+        function csatKind(q) {
+            const s = String(q && q.subject || '').toLowerCase();
+            if (/comprehension|english/.test(s)) return 'comp';
+            if (/numeracy/.test(s)) return 'num';
+            if (/data/.test(s)) return 'di';
+            if (/decision/.test(s)) return 'dec';
+            if (/analytical/.test(s)) return 'ana';
+            return 'log';
+        }
+        function csatFull(q) { return (q.passage ? 'PASSAGE / DATA (shared by a set of questions):\n' + q.passage + '\n\n' : '') + 'QUESTION: ' + q.question; }
+        function csatSubjectFix(sub, hasPassage) {
+            const t = String(sub || '').toLowerCase();
+            if (CSAT_SUBJECTS_LIST.includes(sub)) return sub;
+            if (/english/.test(t)) return 'CSAT English Comprehension';
+            if (/comprehension|passage|reading/.test(t)) return 'CSAT Reading Comprehension';
+            if (/data/.test(t)) return 'CSAT Data Interpretation';
+            if (/decision|interpersonal|ethic/.test(t)) return 'CSAT Decision Making';
+            if (/analytic|arrangement|puzzle|series|direction|blood|coding|calendar|clock/.test(t)) return 'CSAT Analytical Reasoning';
+            if (/numer|quant|math|arith|percent|ratio|algebra|geometry|mensuration|number/.test(t)) return 'CSAT Numeracy';
+            if (/logic|reason|syllog|conclusion|assumption/.test(t)) return 'CSAT Logical Reasoning';
+            return hasPassage ? 'CSAT Reading Comprehension' : 'CSAT Numeracy';
+        }
+        const CSAT_SUBJECTS_LIST = ['CSAT Reading Comprehension', 'CSAT Logical Reasoning', 'CSAT Analytical Reasoning', 'CSAT Numeracy', 'CSAT Data Interpretation', 'CSAT Decision Making', 'CSAT English Comprehension'];
+        function csatImportHint() { const el = document.getElementById('csat-import-hint'), x = document.getElementById('import-exam-name'); if (el && x) el.classList.toggle('hidden', !/csat/i.test(x.value)); const t = document.getElementById('import-total-questions'); if (t && x) t.placeholder = /csat/i.test(x.value) ? 'e.g. 80' : 'e.g. 132'; }
 
         // 10 AUTHENTIC INITIAL PYQS
         const INITIAL_DB = [
@@ -1723,7 +1769,7 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
             };
             msRefresh(id);
         }
-        function msChanged(id) { if (id === 'filter-subject') populateExplorerThemes(); applyFilters(); }
+        function msChanged(id) { if (id === 'filter-subject' || id === 'filter-exam') populateExplorerThemes(); applyFilters(); }
         document.addEventListener('click', () => document.querySelectorAll('[id$="-mspanel"]').forEach(x => x.classList.add('hidden')));
 
         // EXPLORER FILTER ENGINE
@@ -1736,8 +1782,9 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
             // Only the micro-themes of the chosen subject(s) (taxonomy + themes already used by those subjects' questions)
             let themesToDisplay = [];
             if (!subjects.length) {
-                Object.values(TAXONOMY).forEach(list => themesToDisplay.push(...list));
-                pyqDatabase.forEach(q => { if (q.theme) themesToDisplay.push(q.theme); });
+                const exs = msGet('filter-exam'), wantCsat = exs.some(e => /csat/i.test(e)), wantGs = !exs.length || exs.some(e => !/csat/i.test(e));
+                Object.entries(TAXONOMY).forEach(([k, list]) => { const c = /^CSAT/.test(k); if ((c && wantCsat) || (!c && wantGs)) themesToDisplay.push(...list); });
+                pyqDatabase.forEach(q => { const c = isCsat(q); if (q.theme && ((c && wantCsat) || (!c && wantGs))) themesToDisplay.push(q.theme); });
             } else {
                 subjects.forEach(sj => { if (TAXONOMY[sj]) themesToDisplay.push(...TAXONOMY[sj]); });
                 pyqDatabase.forEach(q => { if (q.theme && subjects.includes(q.subject)) themesToDisplay.push(q.theme); });
@@ -1776,6 +1823,7 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
 
             let filtered = pyqDatabase.filter(q => {
                 if (examFilter.length && !examFilter.includes(q.exam)) return false;
+                if (!examFilter.length && isCsat(q)) return false;   // CSAT (Paper II) is shown only when "UPSC CSE CSAT" is ticked in the exam filter
                 if (yearFilter.length && !yearFilter.includes(String(q.year))) return false;
                 if (subFilter.length && !subFilter.includes(q.subject)) return false;
                 if (themeFilter.length && !themeFilter.includes(q.theme)) return false;
@@ -1787,7 +1835,7 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
 
                 // Search Keyword
                 if (searchKeyword) {
-                    const haystack = `${q.question} ${q.options.join(' ')} ${q.eliminationLogic} ${q.peripheralKnowledge} ${q.theme} ${q.subject} ${q.exam}`.toLowerCase();
+                    const haystack = `${q.question} ${q.passage || ''} ${q.options.join(' ')} ${q.eliminationLogic} ${q.peripheralKnowledge} ${q.theme} ${q.subject} ${q.exam}`.toLowerCase();
                     if (!haystack.includes(searchKeyword)) return false;
                 }
 
@@ -1922,7 +1970,9 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
             const isPcs = ["BPSC", "UPPCS", "RAS", "MPPSC"].includes(q.exam);
             const badgeClass = isPcs 
                 ? 'bg-purple-500/20 text-purple-300 border-purple-500/30'
+                : isCsat(q) ? 'bg-sky-500/20 text-sky-300 border-sky-500/30'
                 : 'bg-amber-500/20 text-amber-300 border-amber-500/30';
+            const passageHtml = q.passage ? `<div class="rounded-lg border border-sky-500/30 bg-sky-950/20 p-3 text-xs font-pyq-text text-gray-300 whitespace-pre-line"><div class="font-sans font-bold text-sky-300 mb-1"><i class="fa-solid fa-book-open"></i> Passage / Data</div>${String(q.passage).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>` : '';
 
             const expandClass = isExpandedAll ? '' : 'hidden';
 
@@ -1951,6 +2001,7 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
                         </div>
                     </div>
 
+                    ${passageHtml}
                     <!-- Question Text (Century Schoolbook) -->
                     <div class="font-pyq-text text-gray-100 whitespace-pre-line">
                         ${q.question}
@@ -1986,13 +2037,13 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
 
                         <div id="analysis-${q.id}" class="${expandClass} mt-3 space-y-3 font-sans text-xs bg-black/30 p-4 rounded-xl border border-gray-700/50">
                             <div>
-                                <span class="font-bold text-emerald-400 block mb-1">Option Elimination Logic:</span>
+                                <span class="font-bold text-emerald-400 block mb-1">${isCsat(q) ? 'Smart Elimination / Shortcut (CSAT):' : 'Option Elimination Logic:'}</span>
                                 ${elimBoxHtml(q)}
                             </div>
-                            <div class="pt-2 border-t border-gray-700/40">
+                            ${isCsat(q) ? '' : `<div class="pt-2 border-t border-gray-700/40">
                                 <span class="font-bold text-amber-400 block mb-1">UPSC Peripheral Knowledge & Core Facts:</span>
                                 ${enrBoxHtml(q)}
-                            </div>
+                            </div>`}
                         </div>
                     </div>
                 </div>
@@ -2216,6 +2267,7 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
             const t = text.toLowerCase();
             
             for (const [subj, themes] of Object.entries(TAXONOMY)) {
+                if (/^CSAT/.test(subj)) continue;
                 for (const theme of themes) {
                     const words = theme.toLowerCase().split(/[\s,&()]+/);
                     if (words.some(w => w.length > 3 && t.includes(w))) {
@@ -2562,7 +2614,23 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
                 }
 
                 // Compact verbatim prompt (supports both standard papers & inline-answer compilations)
-                const buildPrompt = (extraContent = '') => `Extract EVERY UPSC MCQ printed in this batch 100% VERBATIM as a JSON array.
+                const isCsatImp = /csat/i.test(String(exam));
+                const csatThemes = Object.entries(TAXONOMY).filter(([k]) => /^CSAT/.test(k)).map(([k, v]) => `${k}: ${v.join(', ')}`).join('\n');
+                const buildPromptCsat = (extraContent = '') => `Extract EVERY UPSC CSAT (Civil Services Aptitude Test, Paper II) MCQ in this batch 100% VERBATIM as a JSON array.
+Subject (use EXACTLY one of these) and its micro-themes (pick the closest, or write a short theme of your own):
+${csatThemes}
+Format: [{"qNum":1,"subject":"CSAT Reading Comprehension","theme":"Main Idea & Central Theme","passage":"full shared passage or data","question":"the question line plus any numbered statements/conclusions","options":["A text","B text","C text","D text"],"officialKey":"A"}]
+CRITICAL RULES:
+- IGNORE running headers/footers, page numbers, coaching/institute names, website URLs, phone numbers, watermarks and logos.
+- Do NOT skip ANY question. Extract EVERY numbered question. Copy the printed question number into "qNum" (integer).
+- PASSAGE SETS: when several questions share a passage ("Read the following passage and answer the N items that follow"), copy the COMPLETE passage text into "passage" of EVERY question of that set (identical text each time). Keep "question" to the question itself only. If the passage started on an earlier page (see the CONTEXT FROM PREVIOUS PAGE block), include that part too.
+- DATA SETS: for a table / bar chart / pie chart / caselet, write all its values as plain text rows inside "passage" (e.g. "Year | Sales | Profit"), same for every question of the set. If a chart image cannot be read exactly, write what is readable and add "[chart partly unreadable]".
+- Questions with no shared text (numeracy, reasoning, single statements): "passage":"" and keep every statement / condition / conclusion verbatim inside "question".
+- Keep numbered statements (1., 2., 3.), conclusions, arrangements and conditions verbatim. Keep math symbols, fractions and units exactly as printed.
+- If an answer is printed or highlighted (e.g. "Ans: B"), capture its uppercase letter in "officialKey" and do NOT leave it inside "question" or "options".
+- Return ONLY a valid JSON array, no markdown or commentary.
+${extraContent}`;
+                const buildPrompt = (extraContent = '') => isCsatImp ? buildPromptCsat(extraContent) : `Extract EVERY UPSC MCQ printed in this batch 100% VERBATIM as a JSON array.
 Subjects: Polity, Economics, Geography, Modern History, Environment, Int. Relations, Governance, Arts & Culture, Science & Tech, Ancient & Medieval, Miscellaneous.
 Format: [{"qNum":1,"subject":"...","theme":"...","question":"exact full text including all statements/lists","options":["A text","B text","C text","D text"],"officialKey":"A"}]
 CRITICAL RULES:
@@ -2620,8 +2688,8 @@ ${extraContent}`;
                         const batchHasText = pageTexts.slice(startPage - 1, endPage).every(t => t.replace(/\s+/g, '').length > 200);
 
                         if (batchHasText) {
-                            const prevTail = startPage > 1 ? pageTexts[startPage - 2].slice(-700) : '';
-                            const nextHead = endPage < pdfDoc.numPages ? pageTexts[endPage].slice(0, 700) : '';
+                            const prevTail = startPage > 1 ? pageTexts[startPage - 2].slice(isCsatImp ? -4000 : -700) : '';
+                            const nextHead = endPage < pdfDoc.numPages ? pageTexts[endPage].slice(0, isCsatImp ? 2500 : 700) : '';
                             const chunkText = [
                                 prevTail ? `[CONTEXT FROM PREVIOUS PAGE END]:\n${prevTail}` : '',
                                 `[MAIN PAGES ${startPage}-${endPage}]:\n${pageTexts.slice(startPage - 1, endPage).join('\n\n')}`,
@@ -2730,8 +2798,9 @@ ${extraContent}`;
                         id: `pyq_${String(exam).replace(/\s+/g, '')}_${year}_${qNum}`,
                         exam: exam,
                         year: parseInt(year, 10) || year,
-                        subject: item.subject || 'Miscellaneous',
+                        subject: isCsatImp ? csatSubjectFix(item.subject, !!String(item.passage || '').trim()) : (item.subject || 'Miscellaneous'),
                         theme: item.theme || 'General',
+                        ...(isCsatImp && String(item.passage || '').trim() ? { passage: String(item.passage).trim() } : {}),
                         question: cleanQuestion,
                         options: cleanOptions,
                         correctAnswer: cleanOptions[optIndex] || cleanOptions[0],
@@ -2962,6 +3031,7 @@ ${extraContent}`;
                             <input type="text" value="${q.officialKey}" onchange="currentVerificationList[${idx}].officialKey = this.value" class="w-10 bg-black/40 border border-gray-600 rounded px-1.5 py-1 text-center text-amber-400 font-bold">
                         </div>
                     </div>
+                    ${(q.passage !== undefined || isCsat(q)) ? `<div><label class="block text-[10px] text-sky-300 mb-0.5">Passage / Data (shared by the set; leave empty if none):</label><textarea onchange="currentVerificationList[${idx}].passage = this.value.trim()" rows="3" class="w-full bg-black/40 border border-sky-500/40 rounded p-2 text-xs text-gray-200 font-pyq-text">${esc(q.passage || '')}</textarea></div>` : ''}
                     <textarea onchange="currentVerificationList[${idx}].question = this.value" rows="3" class="w-full bg-black/40 border border-gray-600 rounded p-2 text-xs text-gray-200 font-pyq-text">${esc(q.question)}</textarea>
                     <div class="grid grid-cols-2 gap-2">
                         <div>
@@ -4466,7 +4536,7 @@ function confirmSubmitCbt() {
     // Unverified rule: everything written BEFORE the cutoff (no web search) stays Unverified. From the cutoff on, only explanations written by Groq / OpenRouter count as Unverified.
     const UNV_RULE_FROM = 1795830378128;
     const isAltWriter = e => /groq|openrouter|^or$/i.test(String(e.provider || '')) || (!e.provider && !!e.model && !/gemini/i.test(String(e.model)));
-    const isUnverified = e => !!e && !e.verified && !e.edited && e.grounded === false && (!(e.ts >= UNV_RULE_FROM) || isAltWriter(e));
+    const isUnverified = e => !!e && !e.csat && !e.verified && !e.edited && e.grounded === false && (!(e.ts >= UNV_RULE_FROM) || isAltWriter(e));
     window.explIsUnverified = isUnverified;
     const altOff = () => { try { return localStorage.getItem('alt_fallback_off') !== '0'; } catch (e) { return true; } };   // Groq/OpenRouter fallback is OFF unless you switch it ON
     const strictOn = () => { try { return localStorage.getItem('expl_strict') !== '0'; } catch (e) { return true; } };         // strict = explanations are written ONLY with Gemini web search
@@ -4651,7 +4721,29 @@ function confirmSubmitCbt() {
         } catch (e) {}
         return ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
     }
+    function csatExplPrompt(q) {
+        const L = ['A', 'B', 'C', 'D'], keyL = String(q.officialKey || '').toUpperCase(), ki = L.indexOf(keyL), k = csatKind(q);
+        const how = {
+            num: 'Solve it yourself step by step and CHECK that your result equals the official key. Layout:\nAnswer: (letter) value.\nSolution: numbered steps with the arithmetic shown (formula first, then substitution).\nShortcut: the fastest exam-hall method (estimation, option testing, ratio trick, unit digit, divisibility) in 1-2 lines.\nWrong options: for each wrong option, the common mistake that produces it (one short line each).\nTime target: about N seconds.',
+            di: 'Read the data carefully, compute yourself and CHECK against the official key. Layout:\nAnswer: (letter) value.\nData used: which rows / columns / bars you read.\nSolution: numbered steps with the calculation.\nShortcut: approximation / comparison trick to save time.\nTrap: the misreading the examiner expects (units, base year, percent vs percentage points).',
+            log: 'Work the logic yourself and CHECK against the official key. Layout:\nAnswer: (letter) one-line reason.\nSet-up: how to represent it (Venn / table / symbols).\nDeduction: numbered steps.\nWhy others fail: one short line per wrong option / conclusion.\nTrap: the usual wrong reading (extreme word, assuming extra information, converse not valid).',
+            ana: 'Work the arrangement / puzzle yourself and CHECK against the official key. Layout:\nAnswer: (letter) one-line reason.\nSet-up: how to draw it (line, circle, table, tree) and what to fix first.\nSteps: numbered deductions in the order they become certain.\nWhy others fail: one short line per wrong option.\nShortcut: quickest way to the answer.',
+            comp: 'Layout:\nAnswer: (letter) one-line reason.\nProof from the passage: point to the exact line / paragraph and quote its key phrase (max 12 words).\nWhy others fail: one short line per wrong option, naming the flaw (not stated / extreme / opposite / half-true / beyond passage / wrong tone).\nSkill tip: one line on how to spot this question type quickly.',
+            dec: 'Layout:\nAnswer: (letter) one-line reason.\nPrinciple: the administrative / ethical / legal principle that decides it (rule of law, proportionality, empathy with firmness, following procedure, escalating properly).\nWhy it is best: 2 short lines.\nWhy others fail: one short line each (rash, passive, illegal, extreme, avoids responsibility).\nTip: one line.'
+        }[k];
+        return `You are a UPSC CSAT (Paper II) mentor. Write ONE clear explanation IN YOUR OWN WORDS, easy for a student to follow. No web search is needed; reason it out yourself.
+
+Exam: ${q.exam} ${q.year} (${q.subject || ''} / ${q.theme || ''})
+${csatFull(q)}
+${(q.options || []).map((o, i) => `(${L[i]}) ${o}`).join('\n')}
+Official answer key: ${keyL ? `(${keyL}) ${ki >= 0 ? q.options[ki] : ''}` : q.correctAnswer}
+
+${how}
+
+Rules: plain text, no markdown symbols, no preamble, max 230 words. The official key is the reference answer; if your own working clearly gives a different result, still show the working and add a last line starting "Note:" explaining the difference.`;
+    }
     function buildPrompt(q) {
+        if (isCsat(q)) return csatExplPrompt(q);
         const L = ['A', 'B', 'C', 'D'];
         const keyL = String(q.officialKey || '').toUpperCase();
         const ki = L.indexOf(keyL);
@@ -4748,7 +4840,7 @@ If reliable sources clearly disagree with the official key, add a last line star
     };
     async function generateFor(q, opts) {
         const keys = getKeys();
-        const strictW = strictOn() && !(opts && opts.noSearch);                 // strict mode applies to explanations, not to elimination logic
+        const csatQ = isCsat(q), strictW = strictOn() && !(opts && opts.noSearch) && !csatQ;                 // strict mode applies to explanations, not to elimination logic
         const geminiOnly = !!(opts && opts.geminiOnly) || strictW, needSearch = !!(opts && opts.requireSearch) || strictW;
         if (!keys.length && (geminiOnly || !getAltKeys().length)) throw new ExplErr(strictW ? 'Strict mode: add a Gemini key (web search is required)' : (altOff() ? 'No Gemini key (Groq fallback is OFF)' : 'No API key saved'), 'nokey');
         let last = null, lastHard = null;   // lastHard = the last real problem (empty reply, timeout, 5xx...), so it is not hidden behind a later 'model not found'
@@ -4768,7 +4860,7 @@ If reliable sources clearly disagree with the official key, add a last line star
             const allModels = allModels0.filter(m => !isDead(m)).length ? allModels0.filter(m => !isDead(m)) : allModels0;
             const memKey = key + ((opts && opts.models) ? '|v:' + opts.models[0] : '');
             const models = (modelOk[memKey] && allModels.includes(modelOk[memKey])) ? [modelOk[memKey], ...allModels.filter(m => m !== modelOk[memKey])] : allModels;
-            for (const useSearch of ((opts && opts.noSearch) ? [false] : needSearch ? [true] : [true, false])) {
+            for (const useSearch of ((opts && opts.noSearch) || csatQ ? [false] : needSearch ? [true] : [true, false])) {
                 for (const model of models) {
                     tried++;
                     try { const out = await callOnce(key, model, q, useSearch, opts); busyN[model] = 0; keyQFails[key] = 0; modelOk[memKey] = model; out.model = model; out.provider = 'gemini'; return out; }
@@ -4994,7 +5086,7 @@ If reliable sources clearly disagree with the official key, keep the Answer as p
             const results = await Promise.all(batch.map(async q => {
                 try {
                     const out = await limited(q);
-                    await putExpl({ id: q.id, text: out.text, sources: out.sources, grounded: out.grounded, model: out.model, provider: out.provider || 'gemini', needsVerify: out.grounded === false, ts: Date.now() });
+                    await putExpl({ id: q.id, text: out.text, sources: out.sources, grounded: out.grounded, model: out.model, provider: out.provider || 'gemini', needsVerify: out.grounded === false && !isCsat(q), csat: isCsat(q) || undefined, ts: Date.now() });
                     renderPanel(q.id); return { ok: true };
                 } catch (e) { return { ok: false, e, q }; }
                 finally { inflight.delete(q.id); }
@@ -5182,6 +5274,7 @@ If reliable sources clearly disagree with the official key, keep the Answer as p
         const set = subjectNameSet();
         return pyqDatabase.filter(q => {
             if (state.exam !== 'ALL' && q.exam !== state.exam) return false;
+            if (state.exam === 'ALL' && isCsat(q)) return false;
             const y = Number(q.year); if (state.from && !(y >= Number(state.from))) return false; if (state.to && !(y <= Number(state.to))) return false;
             if (!ignoreSubject && state.subject !== 'ALL' && canonSubject(q.subject) !== state.subject) return false;
             return true;
@@ -5396,7 +5489,7 @@ If reliable sources clearly disagree with the official key, keep the Answer as p
     const hasX = q => !!(window.explMap && explMap[q.id]);
     const unvX = q => hasX(q) && !!(window.explIsUnverified && explIsUnverified(explMap[q.id]));
     const basisOf = q => !hasX(q) ? 'none' : unvX(q) ? 'unverified' : 'verified';
-    const inRange = q => { const y = Number(q.year); return y >= FROM_YEAR && y <= TO_YEAR; };
+    const inRange = q => { const y = Number(q.year); return isCsat(q) || (y >= FROM_YEAR && y <= TO_YEAR); };
     const ready = q => /^[A-D]$/i.test(String(q.officialKey || '')) && Array.isArray(q.options) && q.options.length === 4;
 
     function openDb() { return new Promise((res, rej) => { const r = indexedDB.open('pyq_elim_v1', 1); r.onupgradeneeded = () => r.result.createObjectStore('e', { keyPath: 'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
@@ -5481,7 +5574,38 @@ If reliable sources clearly disagree with the official key, keep the Answer as p
 17. Motto / theme of events: usually wrong.
 18. Word association: probable keywords ("some mushrooms are poisonous", "nanoparticles can exist in space") are right; extreme versions are wrong.`;
     const DATA = `DATA NOTES from 1,100 real PYQs (2014-2025) analysed by the site: statements with extreme words were true only 44% of the time (base 61%); statements with hedge words (about/can/may/largely) were true 69%; exact-figure statements true 33% (small sample); negation 48%. In Environment, extreme statements were true only 15%; in Polity extreme words were NOT reliable (57%). Statement-count: 3 statements -> 2 true in 49% of questions; 4 statements -> 2 or 3 true in 84%; 5 statements -> 3 true in 73%.`;
+    function csatElimPrompt(q) {
+        const L = ['A', 'B', 'C', 'D'], ki = L.indexOf(String(q.officialKey).toUpperCase()), k = csatKind(q);
+        const tricks = {
+            comp: 'Passage-question elimination: cut options that are (1) not stated or beyond the passage, (2) extreme (all, only, never, must, completely), (3) the opposite of the passage, (4) half-true (one part right, one part wrong), (5) mismatched tone, (6) true in real life but not in the passage. For "main idea / crux" prefer the option that covers the whole passage, not one paragraph. For "assumption / inference" prefer the mild option the passage needs.',
+            num: 'Numeracy elimination: use estimation bounds (too big / too small), unit digit, divisibility (by 2, 3, 5, 9, 11), odd-even, sign, answer must be a whole number (people, items), back-substitution of the options, and ratio sanity. Name the check you use for each cut option.',
+            di: 'Data elimination: approximate values (round to nearest easy number), compare rows before calculating, check units and base (percent vs percentage points), rule out options that contradict a visible bar / row.',
+            log: 'Logic elimination: test every option against ALL the given statements; one contradiction kills an option. For syllogism / conclusions: extreme or new-information conclusions do not follow; "some" never becomes "all"; "possibility" and "either-or" conclusions are often right. For assumptions: the assumption must be needed by the statement, not just related. For arguments: strong argument = relevant + specific, not extreme or emotional.',
+            ana: 'Arrangement elimination: fix the certain facts first, then test each option against the remaining conditions; one broken condition kills it. Use direct clues before indirect ones; draw the line / circle / table.',
+            dec: 'Decision-making elimination: cut extreme, rash, illegal, passive or avoid-responsibility options; cut options that harm a stakeholder unfairly; prefer lawful, balanced, procedure-following action that solves the problem and shows empathy.'
+        }[k];
+        return `You are a UPSC CSAT (Paper II) mentor teaching smart OPTION ELIMINATION for aptitude questions. The OFFICIAL KEY below is ground truth. Show how an aspirant can reach it quickly by eliminating options with sound logic or arithmetic, not by guessing.
+
+${tricks}
+
+Question (${q.exam} ${q.year}, ${q.subject || ''} / ${q.theme || ''}):
+${csatFull(q)}
+${q.options.map((o, i) => `(${L[i]}) ${o}`).join('\n')}
+OFFICIAL KEY: (${L[ki]}) ${q.options[ki]}
+${hasX(q) ? '\nWORKED EXPLANATION (written earlier; use its result):\n' + (window.explMap && explMap[q.id] && explMap[q.id].text || '').slice(0, 1500) + '\n' : ''}
+Rules for your answer:
+- Every eliminated option needs a real reason (the check you used or the flaw), never "because the key says so".
+- If one option can only be settled by full calculation / full reading, say so honestly.
+- Plain text only, no markdown symbols, no preamble, max 170 words, exactly this layout:
+✗ (A) reason
+✗ (B) reason
+✓ (C) why it survives
+(one line per option)
+Shortcut: the quickest elimination path in the exam hall, one line.
+Confidence: High / Medium / Low - how far elimination alone works here versus needing the full solution.`;
+    }
     function buildPrompt(q) {
+        if (isCsat(q)) return csatElimPrompt(q);
         const L = ['A', 'B', 'C', 'D'], ki = L.indexOf(String(q.officialKey).toUpperCase());
         return `You are a UPSC Prelims mentor teaching smart OPTION ELIMINATION. The OFFICIAL KEY below is ground truth. Show how an aspirant could reach it by eliminating options, using real subject logic first and the pattern rulebook second.
 
@@ -5577,7 +5701,7 @@ Confidence: High / Medium / Low - how far pattern-based elimination alone works 
     const hasX = q => !!(window.explMap && explMap[q.id]);
     const unvX = q => hasX(q) && !!(window.explIsUnverified && explIsUnverified(explMap[q.id]));
     const basisOf = q => !hasX(q) ? 'none' : unvX(q) ? 'unverified' : 'verified';
-    const eligible = q => q && q.question && Array.isArray(q.options) && q.options.length >= 2 && Number(q.year) > 0;
+    const eligible = q => q && q.question && Array.isArray(q.options) && q.options.length >= 2 && Number(q.year) > 0 && !isCsat(q);   // CSAT has its own explanation + elimination, no GS peripheral facts
     const needs = q => { const e = enrMap[q.id]; return !e || ((e.v || 1) < 2 && !e.edited); };   // not written yet, or written in the old hard-to-read layout (redone once)
 
     function openDb() { return new Promise((res, rej) => { const r = indexedDB.open('pyq_enrich_v1', 1); r.onupgradeneeded = () => r.result.createObjectStore('e', { keyPath: 'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
