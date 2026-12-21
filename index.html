@@ -2643,10 +2643,11 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
                 const buildPromptCsat = (extraContent = '') => `Extract EVERY UPSC CSAT (Civil Services Aptitude Test, Paper II) MCQ in this batch 100% VERBATIM as a JSON array.
 Subject (use EXACTLY one of these) and its micro-themes (pick the closest, or write a short theme of your own):
 ${csatThemes}
-Format: [{"qNum":1,"subject":"CSAT Reading Comprehension","theme":"Main Idea & Central Theme","passage":"full shared passage or data","question":"the question line plus any numbered statements/conclusions","options":["A text","B text","C text","D text"],"officialKey":"A"}]
+Format: [{"qNum":1,"year":2019,"subject":"CSAT Reading Comprehension","theme":"Main Idea & Central Theme","passage":"full shared passage or data","question":"the question line plus any numbered statements/conclusions","options":["A text","B text","C text","D text"],"officialKey":"A"}]
 CRITICAL RULES:
 - IGNORE running headers/footers, page numbers, coaching/institute names, website URLs, phone numbers, watermarks and logos.
 - Do NOT skip ANY question. Extract EVERY numbered question. Copy the printed question number into "qNum" (integer).
+- YEAR: some documents group questions by exam year (headings like "CSAT 2019", "UPSC Prelims 2019 Paper II", "2019"). Put that year in "year" (integer) for every question under it; use the most recent year heading, also looking in the CONTEXT FROM PREVIOUS PAGE block. If the document shows no year, use null. Question numbers may restart in every year.
 - PASSAGE SETS: when several questions share a passage ("Read the following passage and answer the N items that follow"), copy the COMPLETE passage text into "passage" of EVERY question of that set (identical text each time). Keep "question" to the question itself only. If the passage started on an earlier page (see the CONTEXT FROM PREVIOUS PAGE block), include that part too.
 - DATA SETS: for a table / bar chart / pie chart / caselet, write all its values as plain text rows inside "passage" (e.g. "Year | Sales | Profit"), same for every question of the set. If a chart image cannot be read exactly, write what is readable and add "[chart partly unreadable]".
 - Questions with no shared text (numeracy, reasoning, single statements): "passage":"" and keep every statement / condition / conclusion verbatim inside "question".
@@ -2808,7 +2809,10 @@ ${extraContent}`;
                     const item = allParsed[idx];
                     const parsedNum = parseInt(String(item.qNum ?? '').replace(/^Q\.?\s*/i, ''), 10);
                     const qNum = (!isNaN(parsedNum) && parsedNum > 0) ? parsedNum : (idx + 1000);
-                    if (seen.has(qNum)) continue;
+                    const itemYr = isCsatImp ? parseInt(item.year, 10) : NaN;
+                    const rowYear = (itemYr >= 1990 && itemYr <= 2035) ? itemYr : (parseInt(year, 10) || year);   // year-wise compilations carry their own year per question
+                    const seenKey = isCsatImp ? rowYear + '_' + qNum : qNum;
+                    if (seen.has(seenKey)) continue;
                     if (isCsatImp && !csatKeep(csatSubjectFix(item.subject, !!String(item.passage || '').trim()))) continue;
 
                     if (Object.keys(keyMap).length >= 40 && !(qNum in keyMap)) {
@@ -2822,7 +2826,7 @@ ${extraContent}`;
                         continue;
                     }
                     seenSigs.add(sig);
-                    seen.add(qNum);
+                    seen.add(seenKey);
 
                     // Clean inline "Answer: (b)" if AI left any residual line at the end of question/options
                     let cleanQuestion = String(item.question || '').replace(/\n?\s*(?:Ans(?:wer)?|Correct\s*(?:Option|Answer)?|Key)\s*[:\-]\s*\(?[A-Da-d]\)?[\s.]*$/i, '').trim();
@@ -2842,9 +2846,9 @@ ${extraContent}`;
                         : ["Option A", "Option B", "Option C", "Option D"];
 
                     finalized.push({
-                        id: `pyq_${String(exam).replace(/\s+/g, '')}_${year}_${qNum}`,
+                        id: `pyq_${String(exam).replace(/\s+/g, '')}_${rowYear}_${qNum}`,
                         exam: exam,
-                        year: parseInt(year, 10) || year,
+                        year: rowYear,
                         subject: isCsatImp ? csatSubjectFix(item.subject, !!String(item.passage || '').trim()) : (item.subject || 'Miscellaneous'),
                         theme: item.theme || 'General',
                         ...(isCsatImp && String(item.passage || '').trim() ? { passage: String(item.passage).trim() } : {}),
@@ -2870,7 +2874,7 @@ ${extraContent}`;
                 if (expectedNums.length > 0) {
                 }
 
-                finalized.sort((a, b) => parseInt(a.id.split('_').pop(), 10) - parseInt(b.id.split('_').pop(), 10));
+                finalized.sort((a, b) => (isCsatImp ? (Number(b.year) - Number(a.year)) : 0) || (parseInt(a.id.split('_').pop(), 10) - parseInt(b.id.split('_').pop(), 10)));
                 return finalized;
             } finally {
                 stopEtaTimer();
