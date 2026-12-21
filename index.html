@@ -1870,7 +1870,11 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
                 _del.style.display = narrowed ? 'flex' : '';
                 document.getElementById('btn-delete-shown-label').textContent = `Delete all ${filtered.length} shown`;
             }
-            filtered = filtered.map((q, i) => [q, i]).sort((a, b) => (parseInt(b[0].year) || 0) - (parseInt(a[0].year) || 0) || a[1] - b[1]).map(x => x[0]);   // newest year first (2026 -> 1995), same-year order kept
+            const _qn = q => parseInt(String(q.id || '').split('_').pop(), 10) || 0, _pk = q => q.year + '|' + String(q.passage || '').trim();
+            const _minQ = {}; filtered.forEach(q => { if (isCsat(q) && q.passage) { const k = _pk(q); _minQ[k] = Math.min(_minQ[k] === undefined ? 1e9 : _minQ[k], _qn(q)); } });
+            const _ord = q => isCsat(q) ? [1, q.passage ? _minQ[_pk(q)] : _qn(q), _qn(q)] : [0, 0, 0];
+            filtered = filtered.map((q, i) => [q, i]).sort((a, b) => (parseInt(b[0].year) || 0) - (parseInt(a[0].year) || 0) || (() => { const x = _ord(a[0]), y = _ord(b[0]); return (x[0] - y[0]) || (x[1] - y[1]) || (x[2] - y[2]) || (a[1] - b[1]); })()).map(x => x[0]);   // newest year first (2026 -> 1995); CSAT passage sets stay together, in question order
+            window._psgInfo = {}; { const cnt = {}, run = {}; filtered.forEach(q => { if (isCsat(q) && q.passage) { const k = _pk(q); cnt[k] = (cnt[k] || 0) + 1; } }); filtered.forEach(q => { if (isCsat(q) && q.passage) { const k = _pk(q); run[k] = (run[k] || 0) + 1; window._psgInfo[q.id] = { i: run[k], n: cnt[k] }; } }); }
             window._lastFilteredIds = filtered.map(q => q.id);
             renderPYQList(filtered);
         }
@@ -1989,12 +1993,17 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
                 ? 'bg-purple-500/20 text-purple-300 border-purple-500/30'
                 : isCsat(q) ? 'bg-sky-500/20 text-sky-300 border-sky-500/30'
                 : 'bg-amber-500/20 text-amber-300 border-amber-500/30';
-            const passageHtml = q.passage ? `<div class="rounded-lg border border-sky-500/30 bg-sky-950/20 p-3 text-xs font-pyq-text text-gray-300 whitespace-pre-line"><div class="font-sans font-bold text-sky-300 mb-1"><i class="fa-solid fa-book-open"></i> Passage / Data</div>${String(q.passage).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>` : '';
+            const _pi = (!isGroupedByTheme && window._psgInfo && window._psgInfo[q.id]) || null;   // set position (only when the list is in normal order)
+            const _setTag = _pi && _pi.n > 1 ? ` <span class="font-normal text-sky-200/80">&middot; Question ${_pi.i} of ${_pi.n} on this passage</span>` : '';
+            const passageHtml = q.passage ? ((_pi && _pi.i > 1)
+                ? `<div class="rounded-lg border border-dashed border-sky-500/30 bg-sky-950/10 px-3 py-1.5 text-[11px] font-sans text-sky-300"><i class="fa-solid fa-arrow-up"></i> Same passage as the question above${_setTag}</div>`
+                : `<div class="rounded-lg border border-sky-500/30 bg-sky-950/20 p-3 text-xs font-pyq-text text-gray-300 whitespace-pre-line"><div class="font-sans font-bold text-sky-300 mb-1"><i class="fa-solid fa-book-open"></i> Passage / Data${_pi && _pi.n > 1 ? ` <span class="font-normal text-sky-200/80">&middot; ${_pi.n} questions on this passage follow</span>` : ''}</div>${String(q.passage).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>`) : '';
+            const _setCls = _pi && _pi.n > 1 ? ' border-l-4 !border-l-sky-500/70' : '';
 
             const expandClass = isExpandedAll ? '' : 'hidden';
 
             return `
-                <div class="bg-card p-5 rounded-xl border border-gray-700/60 shadow-md space-y-4 transition hover:border-gray-600">
+                <div class="bg-card p-5 rounded-xl border border-gray-700/60 shadow-md space-y-4 transition hover:border-gray-600${_setCls}">
                     <!-- Top Metadata Badges -->
                     <div class="flex flex-wrap items-center justify-between gap-2 font-sans border-b border-gray-700/40 pb-3">
                         <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -2953,6 +2962,14 @@ ${extraContent}`;
 
         // ===== CHECK MISSED QUESTIONS =====
         function computeMissedInfo(list) {
+            const _sel = (document.getElementById('csat-only') || {}).value || 'all';
+            if (list.length && list.every(isCsat) && (_sel !== 'all' || new Set(list.map(q => q.year)).size > 1)) {
+                // RC-only / year-wise compilations: question numbers are NOT continuous, so number gaps mean nothing. Check passages instead.
+                const noPassage = list.filter(q => /Comprehension/.test(q.subject) && !String(q.passage || '').trim()).map(q => `${q.year} Q${parseInt(String(q.id).split('_').pop(), 10)}`);
+                const sets = {}; list.forEach(q => { if (q.passage) { const k = q.year + '|' + q.passage.trim(); sets[k] = (sets[k] || 0) + 1; } });
+                const perYear = {}; list.forEach(q => { perYear[q.year] = (perYear[q.year] || 0) + 1; });
+                return { missing: [], unnumbered: [], found: new Set(), expectedCount: list.length, hasReference: false, fromSource: 0, minFound: 0, maxFound: 0, startsLate: false, csat: true, noPassage, nSets: Object.keys(sets).length, perYear };
+            }
             const found = new Set(); const unnumbered = [];
             list.forEach((q, i) => {
                 const n = parseInt(String(q.id || '').split('_').pop(), 10);
@@ -2990,8 +3007,8 @@ ${extraContent}`;
             const btn = document.getElementById('btn-check-missed'), lab = document.getElementById('btn-check-missed-label');
             if (!btn || !lab) return;
             const info = computeMissedInfo(list);
-            const bad = info.missing.length + info.unnumbered.length;
-            if (bad > 0) { lab.textContent = `Check Missed Questions (${info.missing.length || info.unnumbered.length})`; btn.className = btn.className.replace(/bg-(slate|emerald|red)-\d+/g, 'bg-red-600').replace(/hover:bg-(slate|emerald|red)-\d+/g, 'hover:bg-red-500'); }
+            const bad = info.missing.length + info.unnumbered.length + (info.noPassage ? info.noPassage.length : 0);
+            if (bad > 0) { lab.textContent = info.csat ? `Check passages (${info.noPassage.length})` : `Check Missed Questions (${info.missing.length || info.unnumbered.length})`; btn.className = btn.className.replace(/bg-(slate|emerald|red)-\d+/g, 'bg-red-600').replace(/hover:bg-(slate|emerald|red)-\d+/g, 'hover:bg-red-500'); }
             else { lab.textContent = 'Check Missed Questions'; btn.className = btn.className.replace(/bg-(slate|emerald|red)-\d+/g, 'bg-slate-600').replace(/hover:bg-(slate|emerald|red)-\d+/g, 'hover:bg-slate-500'); }
         }
         function _findSourceSnippet(n) {
@@ -3011,6 +3028,12 @@ ${extraContent}`;
             const rep = window.lastImportReport || { failed: [], ignored: [], noKey: [] };
             const parts = [];
             let type = 'ok', title = 'All questions uploaded';
+            if (info.csat) {
+                const yrs = Object.keys(info.perYear).sort((a, b) => b - a).map(y => `${y}: <b>${info.perYear[y]}</b>`).join(' &nbsp;|&nbsp; ');
+                const warn = info.noPassage.length > 0;
+                showPopup({ title: warn ? 'Some passages are missing' : 'Reading Comprehension check', type: warn ? 'warn' : 'ok', html: `<div class="rounded-lg border border-gray-700 bg-black/30 p-2 text-xs">Parsed: <b>${list.length}</b> questions in <b>${info.nSets}</b> passage set(s).<br>Per year: ${yrs}</div>` + (warn ? `<div class="text-amber-300 text-xs">These comprehension questions have <b>no passage</b> (the passage probably started on an earlier page): ${_escH(info.noPassage.slice(0, 60).join(', '))}. Paste the passage into the box of the first question of that set, or upload those pages again.</div>` : `<div>Every comprehension question has its passage.</div>`) + `<div class="text-xs text-gray-400">Question numbers are not checked for gaps here, because you are importing only some question types or several years at once.</div>` });
+                return;
+            }
             if (list.length) {
                 const basis = info.fromSource ? 'counted from the question numbers printed in your uploaded text' : (info.hasReference ? 'based on your answer key / total' : 'based only on the numbers the AI returned');
                 parts.push(`<div class="rounded-lg border border-gray-700 bg-black/30 p-2 text-xs"><b>Report</b> (${basis}):<br>Parsed: <b>${list.length}</b> &nbsp;|&nbsp; Expected: <b>${info.expectedCount || list.length}</b> &nbsp;|&nbsp; Missed: <b>${info.missing.length}</b>${info.minFound ? ` &nbsp;|&nbsp; Range found: Q${info.minFound}–Q${info.maxFound}` : ''}</div>`);
@@ -3082,7 +3105,9 @@ ${extraContent}`;
                             <input type="text" value="${q.officialKey}" onchange="currentVerificationList[${idx}].officialKey = this.value" class="w-10 bg-black/40 border border-gray-600 rounded px-1.5 py-1 text-center text-amber-400 font-bold">
                         </div>
                     </div>
-                    ${(q.passage !== undefined || isCsat(q)) ? `<div><label class="block text-[10px] text-sky-300 mb-0.5">Passage / Data (shared by the set; leave empty if none):</label><textarea onchange="currentVerificationList[${idx}].passage = this.value.trim()" rows="3" class="w-full bg-black/40 border border-sky-500/40 rounded p-2 text-xs text-gray-200 font-pyq-text">${esc(q.passage || '')}</textarea></div>` : ''}
+                    ${(q.passage !== undefined || isCsat(q)) ? ((idx > 0 && q.passage && list[idx - 1].passage === q.passage && list[idx - 1].year === q.year)
+                        ? `<div class="rounded border border-dashed border-sky-500/30 px-2 py-1 text-[11px] text-sky-300"><i class="fa-solid fa-arrow-up"></i> Same passage as the question above (edit it there)</div>`
+                        : `<div><label class="block text-[10px] text-sky-300 mb-0.5">Passage / Data (shared by the set below; editing it here updates every question of the set; leave empty if none):</label><textarea onchange="setPassageForSet(${idx}, this.value)" rows="3" class="w-full bg-black/40 border border-sky-500/40 rounded p-2 text-xs text-gray-200 font-pyq-text">${esc(q.passage || '')}</textarea></div>`) : ''}
                     <textarea onchange="currentVerificationList[${idx}].question = this.value" rows="3" class="w-full bg-black/40 border border-gray-600 rounded p-2 text-xs text-gray-200 font-pyq-text">${esc(q.question)}</textarea>
                     <div class="grid grid-cols-2 gap-2">
                         <div>
@@ -3101,6 +3126,10 @@ ${extraContent}`;
             document.getElementById('import-verification-area').classList.remove('hidden');
         }
 
+        function setPassageForSet(idx, val) {
+            const L = currentVerificationList, old = L[idx].passage, yr = L[idx].year, v = String(val).trim();
+            for (let i = idx; i < L.length; i++) { if (i > idx && !(L[i].passage === old && L[i].year === yr)) break; L[i].passage = v; }
+        }
         function updateVerificationSubject(idx, val) {
             currentVerificationList[idx].subject = val;
             if (TAXONOMY[val] && TAXONOMY[val].length > 0) {
