@@ -582,6 +582,16 @@
                             <label class="block text-xs font-semibold text-gray-300 mb-1">Exam Year *</label>
                             <input type="number" id="import-exam-year" value="2024" min="1990" max="2030" class="w-full bg-black/40 border border-gray-600 rounded-lg px-3 py-2 text-xs text-gray-100 focus:outline-none focus:border-amber-500">
                         </div>
+                        <div class="sm:col-span-2 rounded-lg border border-gray-700 bg-black/20 p-3 space-y-2">
+                            <span class="block text-xs font-semibold text-gray-300"><i class="fa-solid fa-broom text-amber-400"></i> Clean-up: ignore ads, headers, footers (optional)</span>
+                            <p class="text-[10px] text-gray-500">Banners that repeat on every page (coaching name, phone number, social handles, page numbers) are removed automatically from text PDFs. For anything else, add it below.</p>
+                            <input type="text" id="import-ignore-words" placeholder="Words to ignore, comma separated: ungist, @ungistias, 9613-19-20-21, FOUNDATION BATCH" class="w-full bg-black/40 border border-gray-600 rounded-lg px-3 py-2 text-xs text-gray-100 focus:outline-none focus:border-amber-500">
+                            <div class="flex flex-wrap items-center gap-3 text-[11px] text-gray-300">
+                                <label>Cut top <input type="number" id="import-cut-top" min="0" max="40" value="0" class="w-14 bg-black/40 border border-gray-600 rounded px-1.5 py-1 text-center text-gray-100"> % of every page</label>
+                                <label>Cut bottom <input type="number" id="import-cut-bottom" min="0" max="40" value="0" class="w-14 bg-black/40 border border-gray-600 rounded px-1.5 py-1 text-center text-gray-100"> %</label>
+                                <span class="text-gray-500">Use this if a banner is an image or is not removed automatically (try top 14, bottom 12). Works for text and scanned PDFs.</span>
+                            </div>
+                        </div>
                         <div>
                             <label class="block text-xs font-semibold text-gray-300 mb-1">Total questions in paper (optional)</label>
                             <input type="number" id="import-total-questions" placeholder="e.g. 132" min="1" max="300" class="w-full bg-black/40 border border-gray-600 rounded-lg px-3 py-2 text-xs text-gray-100 focus:outline-none focus:border-amber-500">
@@ -2621,6 +2631,10 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
                 }
 
                 // Compact verbatim prompt (supports both standard papers & inline-answer compilations)
+                const ignoreWords = String((document.getElementById('import-ignore-words') || {}).value || '').split(/[,\n]/).map(x => x.trim()).filter(x => x.length >= 2);
+                const cutTop = Math.min(40, Math.max(0, Number((document.getElementById('import-cut-top') || {}).value) || 0)) / 100;
+                const cutBot = Math.min(40, Math.max(0, Number((document.getElementById('import-cut-bottom') || {}).value) || 0)) / 100;
+                const ignoreLine = '\n- Also IGNORE advertisement / banner text such as coaching names, "batch" / "offline / hybrid / live-online / recorded" strips, phone numbers, social handles, and page labels like "English Passage - 3" (a label is NOT part of the passage).' + (ignoreWords.length ? ' Specifically ignore: ' + ignoreWords.join(' | ') + '.' : '');
                 const isCsatImp = /csat/i.test(String(exam));
                 const csatOnlySel = isCsatImp ? ((document.getElementById('csat-only') || {}).value || 'all') : 'all';
                 const csatKeep = sub => csatOnlySel === 'all' || (csatOnlySel === 'comp' && /Comprehension/.test(sub)) || (csatOnlySel === 'comp_dm' && /Comprehension|Decision/.test(sub)) || (csatOnlySel === 'nonmath' && !/Numeracy|Data Interpretation/.test(sub));
@@ -2638,7 +2652,7 @@ CRITICAL RULES:
 - Questions with no shared text (numeracy, reasoning, single statements): "passage":"" and keep every statement / condition / conclusion verbatim inside "question".
 - Keep numbered statements (1., 2., 3.), conclusions, arrangements and conditions verbatim. Keep math symbols, fractions and units exactly as printed.
 - If an answer is printed or highlighted (e.g. "Ans: B"), capture its uppercase letter in "officialKey" and do NOT leave it inside "question" or "options".
-- Return ONLY a valid JSON array, no markdown or commentary.${csatOnlyLine}
+- Return ONLY a valid JSON array, no markdown or commentary.${csatOnlyLine}${ignoreLine}
 ${extraContent}`;
                 const buildPrompt = (extraContent = '') => isCsatImp ? buildPromptCsat(extraContent) : `Extract EVERY UPSC MCQ printed in this batch 100% VERBATIM as a JSON array.
 Subjects: Polity, Economics, Geography, Modern History, Environment, Int. Relations, Governance, Arts & Culture, Science & Tech, Ancient & Medieval, Miscellaneous.
@@ -2650,7 +2664,7 @@ CRITICAL RULES:
 - Keep all numbered statements (1., 2., 3.) and pairs verbatim inside "question".
 - If an answer is printed or highlighted in the document (e.g., "Answer: (b)", "Ans: B", or a green-colored option), capture its uppercase letter ("A", "B", "C", or "D") in "officialKey" and DO NOT include the "Answer: (b)" line inside "question" or "options".
 - If a Subject/Sub-topic header is printed above the question (e.g., "Environment & Ecology > Biodiversity & Conservation"), map the subject to the closest Subject from the list above and copy the exact sub-topic into "theme".
-- Return ONLY a valid JSON array, no markdown or commentary.
+- Return ONLY a valid JSON array, no markdown or commentary.${ignoreLine}
 ${extraContent}`;
 
                 let allParsed = [];
@@ -2672,13 +2686,32 @@ ${extraContent}`;
 
                     let fullText = '';
                     const pageTexts = [];
+                    // Collect text items with their position so repeated banners / headers / footers / page numbers can be removed
+                    const pageItems = [];
                     for (let p = 1; p <= pdfDoc.numPages; p++) {
                         const page = await pdfDoc.getPage(p);
                         const content = await page.getTextContent();
-                        const pStr = content.items.map(it => it.str).join(' ');
+                        const H = (page.view && page.view[3] - page.view[1]) || 842, y0 = (page.view && page.view[1]) || 0;
+                        pageItems.push(content.items.filter(it => it.str && it.str.trim()).map(it => ({ str: it.str, f: Math.min(1, Math.max(0, 1 - ((it.transform ? it.transform[5] : 0) - y0) / H)) })));   // f = distance from page top (0 top, 1 bottom)
+                    }
+                    const normKey = it => it.str.trim().toLowerCase().replace(/\d/g, '#') + '@' + Math.round(it.f * 150);
+                    const repCount = {};
+                    pageItems.forEach(items => { const seenK = new Set(); items.forEach(it => { if (it.f > 0.22 && it.f < 0.84) return; const k = normKey(it); if (!seenK.has(k)) { seenK.add(k); repCount[k] = (repCount[k] || 0) + 1; } }); });
+                    const repMin = Math.max(3, Math.floor(pdfDoc.numPages * 0.3));
+                    let removedBanner = 0;
+                    const ignRx = ignoreWords.length ? new RegExp(ignoreWords.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), 'gi') : null;
+                    pageItems.forEach(items => {
+                        let pStr = items.filter(it => {
+                            if (cutTop && it.f < cutTop) { removedBanner++; return false; }
+                            if (cutBot && it.f > 1 - cutBot) { removedBanner++; return false; }
+                            if ((it.f <= 0.22 || it.f >= 0.84) && (repCount[normKey(it)] || 0) >= repMin) { removedBanner++; return false; }
+                            return true;
+                        }).map(it => it.str).join(' ');
+                        if (ignRx) pStr = pStr.replace(ignRx, ' ');
                         pageTexts.push(pStr);
                         fullText += pStr;
-                    }
+                    });
+                    console.log('[PYQ import] removed ' + removedBanner + ' header/footer/banner text pieces');
                     if (fullText.replace(/\s+/g, '').length > (pdfDoc.numPages * 120)) lastImportReport.source += '\n' + pageTexts.join('\n');
 
                     const isDigitalText = fullText.replace(/\s+/g, '').length > (pdfDoc.numPages * 120);
@@ -2724,6 +2757,9 @@ ${extraContent}`;
                                 const ctx = canvas.getContext('2d');
                                 ctx.filter = 'grayscale(100%) contrast(130%)';
                                 await page.render({ canvasContext: ctx, viewport }).promise;
+                                ctx.filter = 'none'; ctx.fillStyle = '#ffffff';
+                                if (cutTop) ctx.fillRect(0, 0, canvas.width, canvas.height * cutTop);
+                                if (cutBot) ctx.fillRect(0, canvas.height * (1 - cutBot), canvas.width, canvas.height * cutBot);
                                 const jpegB64 = canvas.toDataURL('image/jpeg', 0.8).split(',')[1];
                                 imgParts.push({ inlineData: { mimeType: 'image/jpeg', data: jpegB64 } });
                             }
