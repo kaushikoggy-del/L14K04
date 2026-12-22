@@ -7883,65 +7883,391 @@ Return ONLY a JSON array with ONE object:
     const norm = x => String(x || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9\u0900-\u097f]+/g, ' ').replace(/\s+/g, ' ').trim();
     const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
     const pop = o => (window.showPopup || (() => {}))(o);
-    const OTHER = 'Other / not matched', TAX_KEY = 'cah_tax_v1';
-    const STARTER = `Polity & Governance: Constitution & Amendments, Judiciary, Parliament & Legislatures, Elections, Federalism & Centre-State, Governance & Policies, Rights & Welfare
-Economy: Macroeconomy & Growth, Banking & Finance, Budget & Taxation, Agriculture, Industry & Infrastructure, External Sector & Trade
-International Relations: Neighbourhood, Bilateral Relations, Groupings & Organisations, Global Events
-Environment & Ecology: Climate Change, Biodiversity & Conservation, Pollution, Reports & Indices
-Science & Technology: Space, Defence Tech, Biotech & Health, IT & AI, Energy
-Internal Security & Defence: Terrorism & Naxalism, Cyber Security, Border & Defence
-History, Art & Culture: Culture & Heritage, Personalities & Events, Archaeology
-Geography: Physical Geography, Disasters, Maps & Places
-Society & Social Justice: Health, Education, Women & Children, Vulnerable Sections, Population & Poverty
-Ethics: Case Studies & Quotes, Values in News
-Miscellaneous: Awards & Honours, Reports & Indices, Sports, Prelims Facts`;
-    let rows = [], tax = [], db = null, loaded = false, loading = false, root = null;
-    const ui = { subject: 'ALL', source: 'ALL', issue: 'ALL', q: '', open: {}, panel: false, hide: false, srcName: '', issueLbl: '', pasted: '', files: [], run: { on: false, stop: false, msg: '' } };
+    const OTHER = 'Other / not matched', TAX_KEY = 'cah_tax_v2';
+    const STARTER = `== GS1
+AMAC
+  Keywords
+  Ancient
+    Static
+    Art Forms
+    Literature
+    Architecture
+  Medieval
+    Static
+    Art
+    Forms
+    Literature
+    Architecture
+    Music
+MIH
+  Keywords
+  Significant Events
+  Personalities
+  Issues
+  Freedom Struggle
+    Various Stages
+    Contributors
+Post-independence
+  Keywords
+  Consolidation
+  Reorganization
+World History
+  Keywords
+  Industrial revolution
+  WW1
+  WW2
+  Redrawn boundaries
+  Colonisation
+  Decolonisation
+  Political philosophies
+    Communism
+    Capitalism
+    Socialism
+Society
+  Keywords
+  Salient Features of Society
+  Joint Family
+    Diversity
+    Caste System
+    Patriarchy
+    Regionalism
+    Communalism
+    Secularism
+    Tribals
+  Women & Its Organization
+  Population and Associated issues
+  Urbanization
+  Effect of Globalisation on Society
+  Social Empowerment
+Geography
+  Keywords
+  Geomorphology
+  Climatology
+  Oceanography
+  Economic Geography
+  Human Geography
+== GS2
+Polity
+  Keywords
+  Constitution
+    Part 1
+    FR
+      Article 19
+      Article 21
+    DPSP
+      Article 44
+  Federalism
+  Legislature
+  Executive
+    Centre
+      PM
+    State
+      Governor
+      CM
+    PRI
+    ULB
+  Judiciary
+  Election
+  SOP
+  Comparison
+  Constitutional Bodies
+  Non constitutional bodies
+  Grievance Redressal Mechanism
+Governance
+  Keywords
+  Government Policies and Interventions for Development in various sectors
+  Development Industry & its role in Development
+    CSO
+    NGO
+    SHG
+    Cooperatives
+  Important Aspects of Governance
+  E-governance
+  Citizens Charters
+  Institutional Measures for Transparency & Accountability
+  Grievance Redressal
+  Civil Services
+Social Justice
+  Keywords
+  Poverty
+  Hunger
+  Health
+    Primary Health
+    Mental Health
+    Manual Scavenging
+  Education
+  Vulnerable section
+    Child
+    Old Age
+    Implementation of NSAP
+    Transgender
+    PwD
+  Higher Education
+International Relations
+  Keywords
+  India and its Neighbourhood- Relations
+    India-China Relation
+    India-Pakistan
+    India-Bangladesh
+    India-Sri Lanka
+    India-China
+    India-Afghanistan
+    India-Bhutan
+    India-Nepal
+    India-Maldives
+    India-Myanmar
+  India and Southeast Asia
+  India-Japan
+  India-US
+  QUAD
+  India-Eurasia
+  India-Central Asia
+  India-Middle East
+  India-Russia
+  India-Israel
+  India-Saudi Arabia
+  India-Iran Relations
+  Foreign policy
+  Indian Diaspora
+  Regional Organisation
+  International Organisation
+    BRICS
+    SCO
+== GS3
+Economics
+  Keywords
+  Indian Economy
+    State of The Economy
+    Fiscal Developments
+    Monetary Management and Financial Intermediation
+    External Sector
+    INFLATION
+    SERVICES
+    INDUSTRY
+    Investment and Infrastructure
+    Employment and Skill Development
+    Rural Development and Social Progress
+    Evolution of The AI Ecosystem in India
+    Issues relating to planning
+    Mobilization of resources
+    Economic growth & Development
+    Employment
+  Inclusive growth and issues arising from it
+  Government Budgeting
+  Land Reforms
+  LPG effect, Industrial Policy
+  Infrastructure
+  Investment Models
+Agriculture
+  Keywords
+  Crops
+  Irrigation
+  Storage
+  Transport
+  Agricultural Marketing
+  E-technology in the aid of farmers
+  Direct and Indirect Farm Subsidies & MSP
+  PDS
+  FPI
+  Economics of Animal-Rearing
+  Schemes
+Sci & Tech
+  Keywords
+  Developments and their applications and effects in everyday life
+    Space
+    IT and AI
+    Nano
+    Biotech & Biology
+    Robotics
+    Defense
+    Quantum Technology
+    Nuclear technology
+    Semiconductor
+  Achievements of Indians
+  Indigenization of technology
+  Awareness in the fields of
+    IT
+    Space
+    Computer
+    Robotics
+    Nano-technology
+    Bio-technology
+  IPR
+  Energy
+    Nuclear
+    Solar
+Environment
+  Keywords
+  Basics of Ecology
+  Conservation
+    Biodiversity Conservation
+      Tiger Conservation
+      Mangroves
+      Wildlife Conservation
+    Water Conservation
+    Wetlands Conservation
+  Climate Change and Global Warming
+  Environmental Degradation
+  Environmental Pollution
+    Air Pollution
+    Water Pollution
+    River Pollution in India
+    Soil Pollution
+    Sound Pollution/ Noise Pollution
+    Space Pollution
+    Marine Pollution
+    Plastic Waste Management
+    E-Waste
+    Biomedical Waste
+    Light Pollution
+    Sound Pollution
+    Thermal Pollution
+    Radioactive
+  Clean Energy
+    Solar
+    Wind
+    Geothermal
+  EIA
+  Sustainable Development
+  Schemes
+  Species
+Disaster Management
+  Keywords
+  General facts
+  Disaster Management Cycle
+  Vulnerability profile of India
+    Earthquake
+    Floods
+    Drought
+    Forest Fires
+    Biological and public health emergencies
+    Nuclear Disasters
+    Stampede
+    Glacial Lake Outburst Flood (GLOF)
+    Tsunami
+    Coastal Erosion
+    Landslides
+    Industrial and Chemical Disaster
+    Heatwaves
+    Cold Wave
+  Disaster Governance in India
+    Legal Framework
+    Institutional Framework
+      NDMA
+      NDRF
+      SDMA
+      DDMA
+      NEC
+      IMD
+      CWC
+      ISRO
+      INCOIS
+      National Disaster Response Force
+      SDRF
+  International Frameworks — Disaster Management & Sustainable Development
+  Role of Technology in Disaster Management
+  Community Participation
+  Impact of Disasters on Vulnerable Groups
+Security
+  Keywords
+  Spread of extremism
+  Role of external state and non-state actors
+  Challenges to internal security through communication networks
+    New Challenges
+    Media
+    Social media
+  Cyber security
+  Money laundering
+  Security challenges and their management in border areas
+  linkages of organized crime with terrorism
+  Various Security Forces and Agencies and their Mandate
+== GS4
+Ethics
+  Compassion towards the weaker-sections
+  Emotional Intelligence
+    Concepts
+    Utilities and Application in Administration and Governance
+  Contributions of Moral Thinkers and Philosophers from India
+  Contributions of Moral Thinkers and Philosophers from World
+  Public/Civil Service Values and Ethics in Public Administration
+    Status and Problems
+    Ethical Concerns and Dilemmas in Government and Private Institutions
+    Laws, Rules, Regulations and Conscience as Sources of Ethical Guidance
+    Accountability and Ethical Governance
+    Strengthening of Ethical and Moral Values in Governance
+  Ethical Issues in International Relations and Funding
+  Corporate Governance
+  Probity in Governance
+    Concept of Public Service
+    Philosophical Basis of Governance and Probity
+  Information Sharing and Transparency in Government
+    Right to Information
+  Codes of Ethics
+    Codes of Conduct
+    Citizen’s Charters
+    Work Culture
+    Quality of Service Delivery
+    Utilization of Public Funds
+    Challenges of Corruption
+== Other
+Miscellaneous`;
+    let rows = [], tax = [], db = null, loaded = false, root = null;
+    const ui = { gs: 'ALL', topic: 'ALL', subject: 'ALL', source: 'ALL', issue: 'ALL', q: '', open: {}, panel: false, hide: false, srcName: '', issueLbl: '', pasted: '', files: [], run: { on: false, stop: false, msg: '' } };
 
     // ---------- storage ----------
     const openDb = () => new Promise((res, rej) => { const r = indexedDB.open('cah_v1', 1); r.onupgradeneeded = () => { r.result.createObjectStore('h', { keyPath: 'id' }); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
     const dbAll = () => new Promise((res, rej) => { const q = db.transaction('h').objectStore('h').getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => rej(q.error); });
     const dbPut = list => new Promise((res, rej) => { const t = db.transaction('h', 'readwrite'), st = t.objectStore('h'); list.forEach(x => st.put(x)); t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
     const dbDel = ids => new Promise((res, rej) => { const t = db.transaction('h', 'readwrite'), st = t.objectStore('h'); ids.forEach(x => st.delete(x)); t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
+    // Text format:  "== GS1" starts a paper; then Subject (no indent), Topic (2 spaces), Sub-topic (4 spaces), deeper levels (6, 8 ...)
     function parseTax(t) {
-        const out = []; let cur = null;
+        const out = []; let gs = '', subj = null, topic = null; const stack = [];
         String(t || '').split(/\n/).forEach(raw => {
-            raw = raw.replace(/\r/g, ''); if (!raw.trim()) return;
-            const indented = /^\s+\S/.test(raw) || /^\s*[-\u2022*]\s/.test(raw), m = raw.match(/^\s*([^:]+):\s*(.*)$/);
-            const items = s => s.split(/[,;|]/).map(x => x.trim()).filter(Boolean);
-            if (!indented && m) { cur = { name: m[1].trim(), topics: [] }; out.push(cur); items(m[2]).forEach(x => cur.topics.push(x)); }
-            else if (indented && cur) items(raw.replace(/^\s*[-\u2022*]?\s*/, '')).forEach(x => cur.topics.push(x));
-            else { cur = { name: raw.replace(/:\s*$/, '').trim(), topics: [] }; out.push(cur); }
+            raw = raw.replace(/\r/g, '').replace(/\t/g, '  '); if (!raw.trim()) return;
+            const g = raw.match(/^\s*==\s*(.+?)\s*$/); if (g) { gs = g[1]; subj = null; topic = null; return; }
+            const depth = Math.floor((raw.length - raw.trimStart().length) / 2), name = raw.trim().replace(/^[-\u2022*]\s*/, '');
+            if (!name) return;
+            if (depth === 0) { subj = { gs, name, topics: [] }; out.push(subj); topic = null; stack.length = 0; }
+            else if (depth === 1 && subj) { topic = { name, subs: [] }; subj.topics.push(topic); stack.length = 0; }
+            else if (depth >= 2 && topic) { stack.length = depth - 2; stack.push(name); topic.subs.push(stack.join(' > ')); }
         });
-        return out.filter(s => s.name).map(s => ({ name: s.name, topics: Array.from(new Set(s.topics)) }));
+        return out;
     }
-    const taxText = () => tax.map(s => `${s.name}: ${s.topics.join(', ')}`).join('\n');
-    function loadTax() { let t = ''; try { t = localStorage.getItem(TAX_KEY) || ''; } catch (e) {} tax = parseTax(t || STARTER); }
-    function saveTax(text) { try { localStorage.setItem(TAX_KEY, text); } catch (e) {} tax = parseTax(text); }
+    function taxText() {
+        let out = '', g = null;
+        tax.forEach(s => { if (s.gs !== g) { g = s.gs; out += (out ? '\n' : '') + '== ' + (g || 'Other') + '\n'; } out += s.name + '\n'; s.topics.forEach(t => { out += '  ' + t.name + '\n'; t.subs.forEach(u => { const p = u.split(' > '); out += '  '.repeat(p.length + 1) + p[p.length - 1] + '\n'; }); }); });
+        return out.trim();
+    }
+    const gsList = () => Array.from(new Set(tax.map(s => s.gs || 'Other')));
+    const gsOf = s => { const x = tax.find(t => t.name === s); return x ? (x.gs || 'Other') : 'Other'; };
+    function loadTax() { let t = ''; try { t = localStorage.getItem(TAX_KEY) || ''; } catch (e) {} tax = parseTax(t || STARTER); if (!tax.length) tax = parseTax(STARTER); }
+    function saveTax(text) { const p = parseTax(text); if (!p.length) return false; try { localStorage.setItem(TAX_KEY, text); } catch (e) {} tax = p; return true; }
     async function load() {
-        if (loading) return; loading = true; loadTax();
+        loadTax();
         try { db = await openDb(); rows = await dbAll(); } catch (e) { rows = []; console.warn('[CA] storage unavailable', e); }
         loaded = true; render();
     }
-    function fit(s, t) {
+    function fit(s, t, u) {
         const ns = norm(s), S = tax.find(x => norm(x.name) === ns) || (ns.length > 2 ? tax.find(x => norm(x.name).includes(ns) || ns.includes(norm(x.name))) : null);
-        if (!S) return { s: OTHER, t: 'Other' };
-        const nt = norm(t), T = S.topics.find(x => norm(x) === nt) || (nt ? S.topics.find(x => norm(x).includes(nt) || nt.includes(norm(x))) : null);
-        return { s: S.name, t: T || 'Other' };
+        if (!S) return { s: OTHER, t: 'Other', u: '' };
+        const nt = norm(t), T = S.topics.find(x => norm(x.name) === nt) || (nt ? S.topics.find(x => norm(x.name).includes(nt) || nt.includes(norm(x.name))) : null);
+        if (!T) return { s: S.name, t: 'Other', u: '' };
+        const nu = norm(String(u || '').split('>').pop()), U = nu ? T.subs.find(x => norm(x.split(' > ').pop()) === nu) : null;
+        return { s: S.name, t: T.name, u: U || '' };
     }
 
     // ---------- AI ----------
-    const taxForPrompt = () => tax.map(s => `- ${s.name}: ${s.topics.concat(['Other']).join(' | ')}`).join('\n');
+    const taxForPrompt = () => tax.map(s => `- ${s.name} [${s.gs || 'Other'}]: ` + s.topics.map(t => t.name + (t.subs.length ? ' (sub-topics: ' + t.subs.map(u => u.split(' > ').pop()).join('; ') + ')' : '')).concat(['Other']).join(' | ')).join('\n');
     function sortPrompt(src, text) {
         return `You are helping a UPSC aspirant organise current affairs. The text below comes from "${src}" (a magazine, newspaper or notes).
 
 TASK: list ONLY the news / article HEADINGS (the title of each news item, editorial, explainer or analysis) and put each under the best SUBJECT and TOPIC from the list below.
 IGNORE completely: page headers and footers, page numbers, dates, the publisher / coaching name, phone numbers, website and social handles, advertisements, section banners (like "Polity", "Prelims Pointers"), bylines, the body paragraphs, sub-headings inside an article, quiz questions and tables. If one heading is broken over two lines, join it. Keep the heading words as printed (do not rewrite or shorten them).
 
-SUBJECTS and TOPICS (copy the names exactly; use topic "Other" if no topic of that subject fits; if no subject fits, subject "Other"):
+SUBJECTS, their TOPICS and sub-topics (copy the names exactly; "s" = subject, "t" = topic, "u" = sub-topic only if one clearly fits, else ""; use topic "Other" if no topic of that subject fits; if no subject fits, subject "Other"; a heading about "Keywords" style facts goes to the topic that fits best, not to "Keywords" unless it is just a list of key terms):
 ${taxForPrompt()}
 
-Return ONLY a JSON array, no commentary: [{"h":"heading text","s":"Subject","t":"Topic"}]
+Return ONLY a JSON array, no commentary: [{"h":"heading text","s":"Subject","t":"Topic","u":"Sub-topic or empty"}]
 ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
     }
     function parseArr(t) {
@@ -7960,7 +8286,7 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
         items.forEach(it => {
             const text = String((it && it.h) || '').replace(/\s+/g, ' ').trim(); if (text.length < 8) return;
             const id = hash(norm(src) + '|' + norm(text)); if (have.has(id)) { dups++; return; } have.add(id);
-            const f = fit(it.s, it.t); add.push({ id, src, issue, subject: f.s, topic: f.t, text, ts: Date.now() + added, read: false }); added++;
+            const f = fit(it.s, it.t, it.u); add.push({ id, src, issue, subject: f.s, topic: f.t, sub: f.u, text, ts: Date.now() + added, read: false }); added++;
         });
         if (add.length) { if (db) await dbPut(add); rows = rows.concat(add); }
         return { added, dups };
@@ -8039,9 +8365,9 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
         try {
             for (let i = 0; i < list.length; i += 60) {
                 if (ui.run.stop) break; const part = list.slice(i, i + 60); setMsg(`Re-sorting ${label}: ${done}/${list.length}`);
-                const prompt = `Put each numbered UPSC current-affairs heading under the best SUBJECT and TOPIC from this list (copy names exactly; topic "Other" if no topic fits; subject "Other" if no subject fits):\n${taxForPrompt()}\n\nHEADINGS:\n${part.map((r, k) => (k + 1) + '. ' + r.text).join('\n')}\n\nReturn ONLY a JSON array: [{"i":1,"s":"Subject","t":"Topic"}]`;
+                const prompt = `Put each numbered UPSC current-affairs heading under the best SUBJECT and TOPIC from this list (copy names exactly; topic "Other" if no topic fits; subject "Other" if no subject fits):\n${taxForPrompt()}\n\nHEADINGS:\n${part.map((r, k) => (k + 1) + '. ' + r.text).join('\n')}\n\nReturn ONLY a JSON array: [{"i":1,"s":"Subject","t":"Topic","u":"Sub-topic or empty"}]`;
                 const out = await window.aiGenerate({ id: 'cah_rs' }, { prompt, noSearch: true, maxTokens: 6000, gap: 500 }), arr = parseArr(out.text), up = [];
-                arr.forEach(a => { const r = part[(parseInt(a.i, 10) || 0) - 1]; if (!r) return; const f = fit(a.s, a.t); if (r.subject !== f.s || r.topic !== f.t) { r.subject = f.s; r.topic = f.t; up.push(r); } });
+                arr.forEach(a => { const r = part[(parseInt(a.i, 10) || 0) - 1]; if (!r) return; const f = fit(a.s, a.t, a.u); if (r.subject !== f.s || r.topic !== f.t || (r.sub || '') !== f.u) { r.subject = f.s; r.topic = f.t; r.sub = f.u; up.push(r); } });
                 if (up.length && db) await dbPut(up); done += part.length;
             }
             ui.run = { on: false, stop: false, msg: `Re-sorted ${done} headings.` };
@@ -8051,13 +8377,14 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
 
     // ---------- view ----------
     const srcOrder = () => { const first = {}; rows.forEach(r => { first[r.src] = Math.min(first[r.src] === undefined ? Infinity : first[r.src], r.ts); }); return Object.keys(first).sort((a, b) => first[a] - first[b]); };
-    function copyText(sub, top) {
+    const topicOrder = s => ((tax.find(t => t.name === s) || { topics: [] }).topics).map(t => t.name);
+    const byOrder = (arr, order) => arr.sort((a, b) => (order.indexOf(a) < 0 ? 999 : order.indexOf(a)) - (order.indexOf(b) < 0 ? 999 : order.indexOf(b)));
+    function copyText(sub, top, gs) {
         const so = srcOrder(); let out = '';
-        const subs = [...tax.map(s => s.name), ...Array.from(new Set(rows.map(r => r.subject))).filter(s => !tax.some(t => t.name === s))].filter(s => !sub || s === sub);
+        const subs = [...tax.map(s => s.name), ...Array.from(new Set(rows.map(r => r.subject))).filter(s => !tax.some(t => t.name === s))].filter(s => (!sub || s === sub) && (!gs || gs === 'ALL' || gsOf(s) === gs));
         subs.forEach(s => {
             const rs = rows.filter(r => r.subject === s && (!top || r.topic === top)); if (!rs.length) return; out += (out ? '\n' : '') + s.toUpperCase() + '\n';
-            const tops = Array.from(new Set(rs.map(r => r.topic))); const tpo = (tax.find(t => t.name === s) || { topics: [] }).topics; tops.sort((a, b) => (tpo.indexOf(a) < 0 ? 999 : tpo.indexOf(a)) - (tpo.indexOf(b) < 0 ? 999 : tpo.indexOf(b)));
-            tops.forEach(t => { out += '\n' + t + '\n'; so.forEach(sr => { const h = rs.filter(r => r.topic === t && r.src === sr); if (h.length) out += sr + '\n' + h.map(r => '- ' + r.text).join('\n') + '\n'; }); });
+            byOrder(Array.from(new Set(rs.map(r => r.topic))), topicOrder(s)).forEach(t => { out += '\n' + t + '\n'; so.forEach(sr => { const h = rs.filter(r => r.topic === t && r.src === sr); if (h.length) out += sr + '\n' + h.map(r => '- ' + (r.sub ? '[' + r.sub.split(' > ').pop() + '] ' : '') + r.text).join('\n') + '\n'; }); });
         });
         return out.trim();
     }
@@ -8067,9 +8394,13 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
         const sel = 'bg-black/40 border border-gray-600 rounded-lg px-2 py-1.5 text-xs text-gray-100';
         const so = srcOrder(), issues = Array.from(new Set(rows.map(r => r.issue).filter(Boolean)));
         const subsPresent = Array.from(new Set(rows.map(r => r.subject)));
-        if (ui.subject !== 'ALL' && !subsPresent.includes(ui.subject)) ui.subject = 'ALL';
+        if (ui.gs !== 'ALL' && !gsList().includes(ui.gs)) ui.gs = 'ALL';
+        const subjectsOfGs = [...tax.map(s => s.name), OTHER].filter(s => ui.gs === 'ALL' || gsOf(s) === ui.gs);
+        if (ui.subject !== 'ALL' && !subjectsOfGs.includes(ui.subject)) ui.subject = 'ALL';
+        const topicsOfSub = ui.subject === 'ALL' ? [] : [...topicOrder(ui.subject), 'Other'];
+        if (ui.topic !== 'ALL' && !topicsOfSub.includes(ui.topic)) ui.topic = 'ALL';
         if (ui.source !== 'ALL' && !so.includes(ui.source)) ui.source = 'ALL';
-        const nq = norm(ui.q), list = rows.filter(r => (ui.subject === 'ALL' || r.subject === ui.subject) && (ui.source === 'ALL' || r.src === ui.source) && (ui.issue === 'ALL' || r.issue === ui.issue) && (!nq || norm(r.text).includes(nq)) && !(ui.hide && r.read));
+        const nq = norm(ui.q), list = rows.filter(r => (ui.gs === 'ALL' || gsOf(r.subject) === ui.gs) && (ui.subject === 'ALL' || r.subject === ui.subject) && (ui.topic === 'ALL' || r.topic === ui.topic) && (ui.source === 'ALL' || r.src === ui.source) && (ui.issue === 'ALL' || r.issue === ui.issue) && (!nq || norm(r.text).includes(nq)) && !(ui.hide && r.read));
         let h = `<div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2"><div><div class="text-sm font-bold text-sky-300 flex items-center gap-2"><i class="fa-solid fa-newspaper"></i> Current Affairs <span class="text-[11px] font-normal text-gray-500">headings sorted by subject, topic and source</span></div>
             <div class="text-[11px] text-gray-500">${rows.length} headings from ${so.length} source${so.length === 1 ? '' : 's'}. Upload a magazine / newspaper PDF, type its name, and the site picks out only the headings.</div></div>
@@ -8082,36 +8413,37 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
               <div class="grid sm:grid-cols-2 gap-2">
                 <label class="space-y-1"><span class="text-gray-300 font-semibold">Source name *</span><input id="cah-src" list="cah-srclist" value="${esc(ui.srcName)}" placeholder="e.g. The Hindu, PIB, Vision IAS Monthly" class="${sel} w-full"><datalist id="cah-srclist">${so.map(s => `<option value="${esc(s)}">`).join('')}</datalist></label>
                 <label class="space-y-1"><span class="text-gray-300 font-semibold">Issue / date (optional)</span><input id="cah-issue" value="${esc(ui.issueLbl)}" placeholder="e.g. 22 Dec 2026 or December issue" class="${sel} w-full"></label></div>
-              <label class="block space-y-1"><span class="text-gray-300 font-semibold">PDF / image / text file (several allowed)</span><input id="cah-file" type="file" multiple accept=".pdf,image/*,.txt,.md" class="block w-full text-gray-300 file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-gray-700 file:text-gray-100"><span id="cah-fnames" class="text-[11px] text-emerald-300">${esc(ui.files.map(f => f.name).join(', '))}</span></label>
+              <label class="block space-y-1"><span class="text-gray-300 font-semibold">PDF / image / text file (several allowed)</span><input id="cah-file" type="file" multiple accept=".pdf,image/*,.txt,.md" class="block w-full text-gray-300 file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-gray-700 file:text-gray-100"></label>
               <label class="block space-y-1"><span class="text-gray-300 font-semibold">...or paste text</span><textarea id="cah-paste" rows="3" placeholder="Paste headings or a page of text" class="${sel} w-full">${esc(ui.pasted)}</textarea></label>
               <div class="flex flex-wrap items-center gap-3">${ui.run.on ? '<button type="button" data-cah="stop" class="px-3 py-1.5 bg-red-600 text-white rounded-lg font-bold">Stop</button>' : '<button type="button" data-cah="run" class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold"><i class="fa-solid fa-wand-magic-sparkles"></i> Read &amp; sort</button>'}
                 <span id="cah-msg" class="text-gray-300">${esc(ui.run.msg)}</span></div>
               <div class="text-[10px] text-gray-500">Only the headings are saved. Headers, footers, page numbers, ads and the coaching name are ignored. Same heading from the same source is never added twice.</div></div>`;
         } else if (ui.run.msg) h += `<div id="cah-msg" class="text-xs text-emerald-300">${esc(ui.run.msg)}</div>`;
         h += `<div class="flex flex-wrap items-center gap-2 text-xs text-gray-300">
-            <select id="cah-f-sub" class="${sel}"><option value="ALL">All subjects</option>${[...tax.map(s => s.name), OTHER].filter(s => subsPresent.includes(s)).concat(subsPresent.filter(s => s !== OTHER && !tax.some(t => t.name === s))).map(s => `<option value="${esc(s)}" ${ui.subject === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+            <select id="cah-f-gs" class="${sel}"><option value="ALL">All papers (GS1-GS4)</option>${gsList().map(g => `<option value="${esc(g)}" ${ui.gs === g ? 'selected' : ''}>${esc(g === 'Other' ? 'Other / Misc' : g)}</option>`).join('')}</select>
+            <select id="cah-f-sub" class="${sel}"><option value="ALL">All subjects</option>${subjectsOfGs.filter(s => s !== OTHER || ui.gs === 'ALL' || ui.gs === 'Other').map(s => `<option value="${esc(s)}" ${ui.subject === s ? 'selected' : ''}>${esc(s)}${rows.some(r => r.subject === s) ? ' (' + rows.filter(r => r.subject === s).length + ')' : ''}</option>`).join('')}</select>
+            <select id="cah-f-top" class="${sel}" ${ui.subject === 'ALL' ? 'disabled' : ''}><option value="ALL">All topics</option>${topicsOfSub.map(t => `<option value="${esc(t)}" ${ui.topic === t ? 'selected' : ''}>${esc(t)}${rows.some(r => r.subject === ui.subject && r.topic === t) ? ' (' + rows.filter(r => r.subject === ui.subject && r.topic === t).length + ')' : ''}</option>`).join('')}</select>
             <select id="cah-f-src" class="${sel}"><option value="ALL">All sources</option>${so.map(s => `<option value="${esc(s)}" ${ui.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
             ${issues.length ? `<select id="cah-f-iss" class="${sel}"><option value="ALL">All issues / dates</option>${issues.map(s => `<option value="${esc(s)}" ${ui.issue === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>` : ''}
             <input id="cah-q" value="${esc(ui.q)}" placeholder="Search headings (press Enter)" class="${sel} w-48">
             <label class="flex items-center gap-1"><input type="checkbox" id="cah-hide" ${ui.hide ? 'checked' : ''}> hide read</label>
             ${ui.source !== 'ALL' ? `<button type="button" data-cah="delsrc" class="text-red-400 hover:underline">Delete this source's headings</button>` : ''}
             ${rows.some(r => r.subject === OTHER || r.topic === 'Other') ? `<button type="button" data-cah="resort-other" class="text-amber-300 hover:underline">Re-sort the "Other" ones</button>` : ''}
-            <button type="button" data-cah="copy-all" class="text-sky-300 hover:underline ml-auto"><i class="fa-regular fa-copy"></i> Copy ${ui.subject === 'ALL' ? 'everything' : 'this subject'}</button></div></div>`;
+            <button type="button" data-cah="copy-all" class="text-sky-300 hover:underline ml-auto"><i class="fa-regular fa-copy"></i> Copy ${ui.subject === 'ALL' ? (ui.gs === 'ALL' ? 'everything' : ui.gs) : 'this subject'}</button></div></div>`;
         if (!rows.length) h += `<div class="text-xs text-gray-400 p-4 text-center">Nothing here yet. Add a magazine or newspaper PDF above.</div>`;
         else if (!list.length) h += `<div class="text-xs text-gray-400 p-4 text-center">No headings match these filters.</div>`;
         const subs = [...tax.map(s => s.name), ...Array.from(new Set(list.map(r => r.subject))).filter(s => !tax.some(t => t.name === s) && s !== OTHER), OTHER];
         subs.forEach(s => {
             const rs = list.filter(r => r.subject === s); if (!rs.length) return;
-            const tpo = (tax.find(t => t.name === s) || { topics: [] }).topics, tops = Array.from(new Set(rs.map(r => r.topic)));
-            tops.sort((a, b) => (tpo.indexOf(a) < 0 ? 999 : tpo.indexOf(a)) - (tpo.indexOf(b) < 0 ? 999 : tpo.indexOf(b)));
-            const open = ui.open['s|' + s] !== undefined ? ui.open['s|' + s] : (ui.subject !== 'ALL' || !!nq);
-            h += `<details data-open="s|${esc(s)}" class="bg-card rounded-xl border border-gray-700/60" ${open ? 'open' : ''}><summary class="cursor-pointer px-4 py-3 flex items-center justify-between gap-2"><span class="font-bold text-gray-100">${esc(s)} <span class="text-xs font-normal text-gray-500">(${rs.length})</span></span><button type="button" data-cah="copy" data-s="${esc(s)}" class="text-[11px] text-sky-300 hover:underline">Copy</button></summary><div class="px-4 pb-4 space-y-4">`;
+            const tops = byOrder(Array.from(new Set(rs.map(r => r.topic))), topicOrder(s));
+            const open = ui.open['s|' + s] !== undefined ? ui.open['s|' + s] : (ui.subject !== 'ALL' || ui.gs !== 'ALL' || !!nq);
+            h += `<details data-open="s|${esc(s)}" class="bg-card rounded-xl border border-gray-700/60" ${open ? 'open' : ''}><summary class="cursor-pointer px-4 py-3 flex items-center justify-between gap-2"><span class="font-bold text-gray-100"><span class="text-[10px] font-semibold text-sky-300 border border-sky-500/40 rounded px-1 mr-1">${esc(gsOf(s))}</span>${esc(s)} <span class="text-xs font-normal text-gray-500">(${rs.length})</span></span><button type="button" data-cah="copy" data-s="${esc(s)}" class="text-[11px] text-sky-300 hover:underline">Copy</button></summary><div class="px-4 pb-4 space-y-4">`;
             tops.forEach(t => {
                 const ts = rs.filter(r => r.topic === t);
                 h += `<div class="border-l-2 border-sky-500/50 pl-3 space-y-2"><div class="flex items-center justify-between"><div class="text-sm font-bold text-sky-300">${esc(t)} <span class="text-[11px] font-normal text-gray-500">(${ts.length})</span></div><button type="button" data-cah="copy" data-s="${esc(s)}" data-t="${esc(t)}" class="text-[11px] text-gray-400 hover:text-sky-300">Copy</button></div>`;
                 so.forEach(sr => {
                     const hs = ts.filter(r => r.src === sr); if (!hs.length) return; const iss = Array.from(new Set(hs.map(r => r.issue).filter(Boolean)));
-                    h += `<div><div class="text-xs font-bold text-amber-300">${esc(sr)}${iss.length ? ` <span class="font-normal text-gray-500">&middot; ${esc(iss.join(', '))}</span>` : ''}</div><ul class="mt-1 space-y-1">${hs.map(r => `<li class="flex items-start gap-2 text-[13px] ${r.read ? 'opacity-50' : 'text-gray-200'}"><button type="button" data-cah="read" data-id="${r.id}" title="Mark read / unread" class="mt-0.5 text-gray-500 hover:text-emerald-400"><i class="fa-${r.read ? 'solid fa-circle-check text-emerald-400' : 'regular fa-circle'}"></i></button><span class="flex-1 ${r.read ? 'line-through' : ''}">${esc(r.text)}</span><button type="button" data-cah="move" data-id="${r.id}" title="Move to another subject / topic" class="text-gray-500 hover:text-sky-300"><i class="fa-solid fa-arrows-up-down-left-right"></i></button><button type="button" data-cah="del" data-id="${r.id}" title="Delete" class="text-gray-500 hover:text-red-400"><i class="fa-solid fa-xmark"></i></button></li>`).join('')}</ul></div>`;
+                    h += `<div><div class="text-xs font-bold text-amber-300">${esc(sr)}${iss.length ? ` <span class="font-normal text-gray-500">&middot; ${esc(iss.join(', '))}</span>` : ''}</div><ul class="mt-1 space-y-1">${hs.map(r => `<li class="flex items-start gap-2 text-[13px] ${r.read ? 'opacity-50' : 'text-gray-200'}"><button type="button" data-cah="read" data-id="${r.id}" title="Mark read / unread" class="mt-0.5 text-gray-500 hover:text-emerald-400"><i class="fa-${r.read ? 'solid fa-circle-check text-emerald-400' : 'regular fa-circle'}"></i></button><span class="flex-1 ${r.read ? 'line-through' : ''}">${r.sub ? `<span class="text-[10px] text-gray-400 border border-gray-600 rounded px-1 mr-1">${esc(r.sub.split(' > ').pop())}</span>` : ''}${esc(r.text)}</span><button type="button" data-cah="move" data-id="${r.id}" title="Move to another subject / topic" class="text-gray-500 hover:text-sky-300"><i class="fa-solid fa-arrows-up-down-left-right"></i></button><button type="button" data-cah="del" data-id="${r.id}" title="Delete" class="text-gray-500 hover:text-red-400"><i class="fa-solid fa-xmark"></i></button></li>`).join('')}</ul></div>`;
                 });
                 h += '</div>';
             });
@@ -8122,19 +8454,21 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
     const copy = t => { try { navigator.clipboard.writeText(t); pop({ title: 'Copied', type: 'ok', html: '<div>Copied to the clipboard.</div>' }); } catch (e) { pop({ title: 'Could not copy', type: 'warn', html: '<pre style="white-space:pre-wrap">' + esc(t.slice(0, 3000)) + '</pre>' }); } };
     function movePopup(r) {
         const so = Array.from(new Set([...tax.map(s => s.name), OTHER]));
-        pop({ title: 'Move heading', type: 'info', html: `<div class="text-xs text-gray-300 mb-2">${esc(r.text)}</div><div class="flex flex-wrap gap-2"><select id="cah-m-s" class="bg-black/40 border border-gray-600 rounded px-2 py-1 text-xs">${so.map(s => `<option ${s === r.subject ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select><select id="cah-m-t" class="bg-black/40 border border-gray-600 rounded px-2 py-1 text-xs"></select><button type="button" id="cah-m-ok" class="px-3 py-1 bg-sky-600 text-white rounded text-xs font-bold">Move</button></div>`,
+        pop({ title: 'Move heading', type: 'info', html: `<div class="text-xs text-gray-300 mb-2">${esc(r.text)}</div><div class="flex flex-wrap gap-2"><select id="cah-m-s" class="bg-black/40 border border-gray-600 rounded px-2 py-1 text-xs">${so.map(s => `<option ${s === r.subject ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select><select id="cah-m-t" class="bg-black/40 border border-gray-600 rounded px-2 py-1 text-xs"></select><select id="cah-m-u" class="bg-black/40 border border-gray-600 rounded px-2 py-1 text-xs"></select><button type="button" id="cah-m-ok" class="px-3 py-1 bg-sky-600 text-white rounded text-xs font-bold">Move</button></div>`,
             onOpen: (box, close) => {
-                const S = box.querySelector('#cah-m-s'), T = box.querySelector('#cah-m-t');
-                const fill = () => { const t = ((tax.find(x => x.name === S.value) || { topics: [] }).topics).concat(['Other']); T.innerHTML = t.map(x => `<option ${x === r.topic && S.value === r.subject ? 'selected' : ''}>${esc(x)}</option>`).join(''); };
-                S.onchange = fill; fill();
-                box.querySelector('#cah-m-ok').onclick = async () => { r.subject = S.value; r.topic = S.value === OTHER ? 'Other' : T.value; if (db) await dbPut([r]); close(); render(); };
+                const S = box.querySelector('#cah-m-s'), T = box.querySelector('#cah-m-t'), U = box.querySelector('#cah-m-u');
+                const subj = () => tax.find(x => x.name === S.value), topic = () => ((subj() || { topics: [] }).topics.find(x => x.name === T.value) || { subs: [] });
+                const fillU = () => { U.innerHTML = '<option value="">(no sub-topic)</option>' + topic().subs.map(x => `<option value="${esc(x)}" ${x === r.sub && T.value === r.topic ? 'selected' : ''}>${esc(x)}</option>`).join(''); };
+                const fillT = () => { T.innerHTML = ((subj() || { topics: [] }).topics.map(t => t.name)).concat(['Other']).map(x => `<option ${x === r.topic && S.value === r.subject ? 'selected' : ''}>${esc(x)}</option>`).join(''); fillU(); };
+                S.onchange = fillT; T.onchange = fillU; fillT();
+                box.querySelector('#cah-m-ok').onclick = async () => { r.subject = S.value; r.topic = S.value === OTHER ? 'Other' : T.value; r.sub = U.value || ''; if (db) await dbPut([r]); close(); render(); };
             } });
     }
     function taxPopup() {
-        pop({ title: 'Subjects & topics', type: 'info', html: `<div class="text-xs text-gray-300 mb-2">One subject per line: <b>Subject: topic 1, topic 2, topic 3</b>. The AI puts every heading under one of these. Change it any time.</div><textarea id="cah-tax" rows="12" class="w-full bg-black/40 border border-gray-600 rounded p-2 text-xs text-gray-100">${esc(taxText())}</textarea><div class="flex flex-wrap gap-2 mt-2"><button type="button" id="cah-tax-save" class="px-3 py-1.5 bg-sky-600 text-white rounded text-xs font-bold">Save</button><button type="button" id="cah-tax-rs" class="px-3 py-1.5 bg-amber-600 text-white rounded text-xs font-bold">Save &amp; re-sort all headings</button></div>`,
+        pop({ title: 'Subjects & topics', type: 'info', html: `<div class="text-xs text-gray-300 mb-2">Edit the list. <b>== GS1</b> starts a paper. Then <b>Subject</b> (no space), <b>topic</b> (2 spaces), <b>sub-topic</b> (4 spaces), deeper levels (6, 8...). The AI puts every heading under one of these.</div><textarea id="cah-tax" rows="16" style="font-family:monospace;white-space:pre" class="w-full bg-black/40 border border-gray-600 rounded p-2 text-xs text-gray-100">${esc(taxText())}</textarea><div class="flex flex-wrap gap-2 mt-2"><button type="button" id="cah-tax-save" class="px-3 py-1.5 bg-sky-600 text-white rounded text-xs font-bold">Save</button><button type="button" id="cah-tax-rs" class="px-3 py-1.5 bg-amber-600 text-white rounded text-xs font-bold">Save &amp; re-sort all headings</button></div>`,
             onOpen: (box, close) => {
-                box.querySelector('#cah-tax-save').onclick = () => { saveTax(box.querySelector('#cah-tax').value); rows.forEach(r => { if (r.subject !== OTHER) { const f = fit(r.subject, r.topic); if (f.s === OTHER) { r.subject = OTHER; r.topic = 'Other'; } else { r.subject = f.s; r.topic = f.t; } } }); if (db) dbPut(rows); close(); render(); };
-                box.querySelector('#cah-tax-rs').onclick = () => { saveTax(box.querySelector('#cah-tax').value); close(); resort(rows.map(r => r.id), 'all headings'); };
+                box.querySelector('#cah-tax-save').onclick = () => { if (!saveTax(box.querySelector('#cah-tax').value)) { return; } rows.forEach(r => { if (r.subject !== OTHER) { const f = fit(r.subject, r.topic, r.sub); r.subject = f.s; r.topic = f.t; r.sub = f.u; } }); if (db) dbPut(rows); close(); render(); };
+                box.querySelector('#cah-tax-rs').onclick = () => { if (!saveTax(box.querySelector('#cah-tax').value)) return; close(); resort(rows.map(r => r.id), 'all headings'); };
             } });
     }
     async function onClick(e) {
@@ -8146,8 +8480,8 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
         else if (a === 'read') { const r = rows.find(x => x.id === id); if (r) { r.read = !r.read; if (db) await dbPut([r]); render(); } }
         else if (a === 'del') { rows = rows.filter(x => x.id !== id); if (db) await dbDel([id]); render(); }
         else if (a === 'move') { const r = rows.find(x => x.id === id); if (r) movePopup(r); }
-        else if (a === 'copy') { e.preventDefault(); e.stopPropagation(); copy(copyText(b.dataset.s, b.dataset.t)); }
-        else if (a === 'copy-all') copy(copyText(ui.subject === 'ALL' ? '' : ui.subject, ''));
+        else if (a === 'copy') { e.preventDefault(); e.stopPropagation(); copy(copyText(b.dataset.s, b.dataset.t, '')); }
+        else if (a === 'copy-all') copy(copyText(ui.subject === 'ALL' ? '' : ui.subject, ui.topic === 'ALL' ? '' : ui.topic, ui.gs));
         else if (a === 'resort-other') resort(rows.filter(r => r.subject === OTHER || r.topic === 'Other').map(r => r.id), 'the "Other" headings');
         else if (a === 'delsrc') { if (confirm('Delete every heading of "' + ui.source + '"?')) { const ids = rows.filter(r => r.src === ui.source).map(r => r.id); rows = rows.filter(r => r.src !== ui.source); if (db) await dbDel(ids); ui.source = 'ALL'; render(); } }
         else if (a === 'export') { const blob = new Blob([JSON.stringify({ v: 1, tax: taxText(), rows }, null, 1)], { type: 'application/json' }), u = URL.createObjectURL(blob), l = document.createElement('a'); l.href = u; l.download = 'current-affairs-headings.json'; l.click(); setTimeout(() => URL.revokeObjectURL(u), 3000); }
@@ -8155,16 +8489,16 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
     }
     function onChange(e) {
         const t = e.target;
-        if (t.id === 'cah-f-sub') { ui.subject = t.value; render(); } else if (t.id === 'cah-f-src') { ui.source = t.value; render(); } else if (t.id === 'cah-f-iss') { ui.issue = t.value; render(); }
+        if (t.id === 'cah-f-gs') { ui.gs = t.value; ui.subject = 'ALL'; ui.topic = 'ALL'; render(); } else if (t.id === 'cah-f-sub') { ui.subject = t.value; ui.topic = 'ALL'; render(); } else if (t.id === 'cah-f-top') { ui.topic = t.value; render(); } else if (t.id === 'cah-f-src') { ui.source = t.value; render(); } else if (t.id === 'cah-f-iss') { ui.issue = t.value; render(); }
         else if (t.id === 'cah-q') { ui.q = t.value; render(); } else if (t.id === 'cah-hide') { ui.hide = t.checked; render(); }
-        else if (t.id === 'cah-file') { ui.files = Array.from(t.files || []); const n = root.querySelector('#cah-fnames'); if (n) n.textContent = ui.files.map(f => f.name).join(', '); }
+        else if (t.id === 'cah-file') ui.files = Array.from(t.files || []);
         else if (t.id === 'cah-src') ui.srcName = t.value; else if (t.id === 'cah-issue') ui.issueLbl = t.value; else if (t.id === 'cah-paste') ui.pasted = t.value;
     }
     window.caRender = function () {
         const el = document.getElementById('ca-root'); if (!el) return;
         if (root !== el) { root = el; el.onclick = onClick; el.onchange = onChange; el.oninput = e => { const t = e.target; if (t.id === 'cah-src') ui.srcName = t.value; else if (t.id === 'cah-issue') ui.issueLbl = t.value; else if (t.id === 'cah-paste') ui.pasted = t.value; }; el.onkeydown = e => { if (e.key === 'Enter' && e.target.id === 'cah-q') { ui.q = e.target.value; render(); } };
             el.addEventListener('toggle', e => { const d = e.target; if (d && d.dataset && d.dataset.open) ui.open[d.dataset.open.replace(/&amp;/g, '&')] = d.open; }, true); }
-        if (!loaded) { render(); load(); } else render();
+        if (!loaded && !db) load(); else render();
     };
 })();
 </script>
