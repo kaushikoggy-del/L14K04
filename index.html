@@ -4852,7 +4852,7 @@ If reliable sources clearly disagree with the official key, add a last line star
     }
     class ExplErr extends Error { constructor(msg, kind) { super(msg); this.kind = kind; } }
     async function callOnce(key, model, q, useSearch, opts) {
-        const body = { contents: [{ role: 'user', parts: [{ text: (opts && opts.prompt) || buildPrompt(q) }] }], generationConfig: { temperature: 0.3, maxOutputTokens: (opts && opts.maxTokens) || 4096 } };
+        const body = { contents: [{ role: 'user', parts: [{ text: (opts && opts.prompt) || buildPrompt(q) }].concat((opts && opts.parts) || []) }], generationConfig: { temperature: 0.3, maxOutputTokens: (opts && opts.maxTokens) || 4096 } };
         if (useSearch) body.tools = [{ google_search: {} }];
         let r;
         try { r = await fetchT(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, (opts && opts.timeoutMs) || 70000); }
@@ -7877,911 +7877,295 @@ Return ONLY a JSON array with ONE object:
     };
 })();
 
-// ===== CURRENT AFFAIRS: GS > Subject > Topic filters, month-wise issues from June 2026, subject-specific briefs, PYQ links =====
+// ===== CURRENT AFFAIRS: headings sorted by Subject > Topic > Source (replaces the old news-scan system; old data stays untouched in IndexedDB 'ca_v1') =====
 (function () {
     const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    const START = '2026-06';
-    const MN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-    const GS_LIST = ['GS1', 'GS2', 'GS3', 'GS4'];
-    const ESSAY_T = ['On Change, Permanence & Identity', 'On Reality, Perception & Truth', 'On Action, Risk & Potential', 'On The Nature of Happiness & The Good Life', 'On Simplicity, Purpose & The Journey', 'On Knowledge & Wisdom', 'On Humanity & Values', 'On Power & Responsibility', 'On Justice & Charity', 'On Choice, Wrong & Right', 'On Religion, Belief & Faith', 'On Education, Creative Thinking & Innovation', 'Democratic Governance & Information', 'International Relations, Geopolitics & Security', 'Science, Technology & the Future', 'Economic Growth, Development & Inequality', 'Environment, Ecology & Sustainable Civilisations', 'Contemporary Social Dynamics'];
-    const GS_NAME = { ALL: 'All papers (GS1-GS4 + Essay)', GS1: 'GS1 - History, Geography & Society', GS2: 'GS2 - Polity, Governance, Social Justice & IR', GS3: 'GS3 - Economy, Technology, Environment & Security', GS4: 'GS4 - Ethics, Integrity & Aptitude', ESSAY: 'Essay - 18 themes' };
-    const FILTER_GS = ['ALL', 'GS1', 'GS2', 'GS3', 'GS4', 'ESSAY'], SRC_GS = ['GS1', 'GS2', 'GS3', 'GS4', 'ESSAY'];
-    const pad = n => String(n).padStart(2, '0');
-    const norm = x => String(x || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const norm = x => String(x || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9\u0900-\u097f]+/g, ' ').replace(/\s+/g, ' ').trim();
     const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
     const pop = o => (window.showPopup || (() => {}))(o);
+    const OTHER = 'Other / not matched', TAX_KEY = 'cah_tax_v1';
+    const STARTER = `Polity & Governance: Constitution & Amendments, Judiciary, Parliament & Legislatures, Elections, Federalism & Centre-State, Governance & Policies, Rights & Welfare
+Economy: Macroeconomy & Growth, Banking & Finance, Budget & Taxation, Agriculture, Industry & Infrastructure, External Sector & Trade
+International Relations: Neighbourhood, Bilateral Relations, Groupings & Organisations, Global Events
+Environment & Ecology: Climate Change, Biodiversity & Conservation, Pollution, Reports & Indices
+Science & Technology: Space, Defence Tech, Biotech & Health, IT & AI, Energy
+Internal Security & Defence: Terrorism & Naxalism, Cyber Security, Border & Defence
+History, Art & Culture: Culture & Heritage, Personalities & Events, Archaeology
+Geography: Physical Geography, Disasters, Maps & Places
+Society & Social Justice: Health, Education, Women & Children, Vulnerable Sections, Population & Poverty
+Ethics: Case Studies & Quotes, Values in News
+Miscellaneous: Awards & Honours, Reports & Indices, Sports, Prelims Facts`;
+    let rows = [], tax = [], db = null, loaded = false, loading = false, root = null;
+    const ui = { subject: 'ALL', source: 'ALL', issue: 'ALL', q: '', open: {}, panel: false, hide: false, srcName: '', issueLbl: '', pasted: '', files: [], run: { on: false, stop: false, msg: '' } };
 
-    // ---------- sources: only PIB, Government websites, The Hindu, The Indian Express ----------
-    const okSource = s => {
-        const t = (String((s && s.title) || '') + ' ' + String((s && s.uri) || '')).toLowerCase();
-        return /(^|[\s.\/])(pib\.gov\.in|gov\.in|nic\.in|sansad\.in|rbi\.org\.in|thehindu\.com|indianexpress\.com)(?=$|[\s\/:?#])/.test(t) || /press information bureau|(^|\s)pib(\s|$)|the hindu|indian express/.test(t);
-    };
-    const domainOf = s => { const t = String((s && s.title) || ''); return /\./.test(t) && !/\s/.test(t.trim()) ? t.trim() : (/hindu/i.test(t) ? 'The Hindu' : /express/i.test(t) ? 'Indian Express' : /pib|press information/i.test(t) ? 'PIB' : (t || 'source')); };
-
-    // ---------- syllabus: GS > Subject > Topic (the Mains Syllabus the user already has; GS4 default below) ----------
-    const DEFAULT_TAX = {
-        GS1: [{ name: 'Art & Culture', topics: ['Art forms', 'Literature', 'Architecture'] }, { name: 'Modern History', topics: ['Freedom struggle', 'Post-1857 India'] }, { name: 'Indian Society', topics: ['Diversity', 'Women', 'Urbanisation', 'Globalisation'] }, { name: 'Geography', topics: ['Physical geography', 'Resources', 'Climate'] }],
-        GS2: [{ name: 'Indian Polity & Constitution', topics: ['Judiciary', 'Parliament & legislatures', 'Federalism', 'Elections', 'Constitutional bodies'] }, { name: 'Governance', topics: ['Transparency & accountability', 'E-governance', 'Civil services'] }, { name: 'Social Justice', topics: ['Health', 'Education', 'Poverty & hunger', 'Vulnerable sections'] }, { name: 'International Relations', topics: ['Neighbourhood', 'Groupings', 'Bilateral relations'] }],
-        GS3: [{ name: 'Indian Economy & Infrastructure', topics: ['Growth & development', 'Banking & finance', 'Budget & taxation', 'Infrastructure'] }, { name: 'Agriculture', topics: ['MSP & procurement', 'Subsidies', 'Food security'] }, { name: 'Science & Technology', topics: ['Space', 'AI & IT', 'Biotechnology'] }, { name: 'Environment & Disaster Management', topics: ['Climate change', 'Conservation', 'Disaster management'] }, { name: 'Internal Security', topics: ['Terrorism', 'Border management', 'Cyber security'] }],
-        GS4: [{ name: 'Ethics & Human Interface', topics: ['Ethics in public life', 'Values & dimensions of ethics', 'Role of family, society, education'] }, { name: 'Attitude & Aptitude', topics: ['Attitude & persuasion', 'Emotional intelligence', 'Aptitude for civil service'] }, { name: 'Probity in Governance', topics: ['Corruption', 'Citizen charters', 'Ethical governance', 'Conflict of interest'] }, { name: 'Thinkers & Case Studies', topics: ['Moral thinkers', 'Case studies'] }]
-    };
-    function taxonomy() {
-        let syl = {}; try { syl = JSON.parse(localStorage.getItem('mains_syllabus_v1')) || {}; } catch (e) {}
-        const out = {};
-        GS_LIST.forEach(g => { const subs = ((syl[g] && syl[g].subjects) || []).filter(x => x && x.name); out[g] = subs.length ? subs.map(x => ({ name: x.name, topics: (x.topics || []).filter(Boolean) })) : DEFAULT_TAX[g]; });
-        out.ESSAY = [{ name: 'Essay themes', topics: ESSAY_T }];
-        return out;
+    // ---------- storage ----------
+    const openDb = () => new Promise((res, rej) => { const r = indexedDB.open('cah_v1', 1); r.onupgradeneeded = () => { r.result.createObjectStore('h', { keyPath: 'id' }); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const dbAll = () => new Promise((res, rej) => { const q = db.transaction('h').objectStore('h').getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => rej(q.error); });
+    const dbPut = list => new Promise((res, rej) => { const t = db.transaction('h', 'readwrite'), st = t.objectStore('h'); list.forEach(x => st.put(x)); t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
+    const dbDel = ids => new Promise((res, rej) => { const t = db.transaction('h', 'readwrite'), st = t.objectStore('h'); ids.forEach(x => st.delete(x)); t.oncomplete = () => res(); t.onerror = () => rej(t.error); });
+    function parseTax(t) {
+        const out = []; let cur = null;
+        String(t || '').split(/\n/).forEach(raw => {
+            raw = raw.replace(/\r/g, ''); if (!raw.trim()) return;
+            const indented = /^\s+\S/.test(raw) || /^\s*[-\u2022*]\s/.test(raw), m = raw.match(/^\s*([^:]+):\s*(.*)$/);
+            const items = s => s.split(/[,;|]/).map(x => x.trim()).filter(Boolean);
+            if (!indented && m) { cur = { name: m[1].trim(), topics: [] }; out.push(cur); items(m[2]).forEach(x => cur.topics.push(x)); }
+            else if (indented && cur) items(raw.replace(/^\s*[-\u2022*]?\s*/, '')).forEach(x => cur.topics.push(x));
+            else { cur = { name: raw.replace(/:\s*$/, '').trim(), topics: [] }; out.push(cur); }
+        });
+        return out.filter(s => s.name).map(s => ({ name: s.name, topics: Array.from(new Set(s.topics)) }));
     }
-
-    // ---------- what a good answer needs, subject by subject ----------
-    const TK = [
-        [/polity|constitution/i, [['provisions', 'Constitutional provisions', 'Articles, Schedules, amendments and Acts that apply (only the relevant ones)'], ['judgements', 'Landmark judgements', 'Supreme Court / High Court judgements that matter here, with the principle each laid down'], ['committees', 'Committees & commissions', 'recommendations of 2nd ARC, Law Commission, Sarkaria, Punchhi, NCRWC (Venkatachaliah), parliamentary standing committees, whichever apply'], ['comparative', 'Comparative practice', 'one or two examples of how other democracies handle it']]],
-        [/governance/i, [['laws', 'Laws, rules & schemes', 'the Acts, rules and schemes involved'], ['institutions', 'Institutions & e-governance', 'bodies, portals, tools'], ['committees', 'Committees & 2nd ARC', 'recommendations of 2nd ARC and other committees that apply'], ['data', 'Data & indices', 'e.g. Ease of Living, PGI, Good Governance Index'], ['practices', 'Best practices', 'state-level or other-country examples']]],
-        [/social justice/i, [['provisions', 'Constitutional & legal provisions', 'Articles, Acts'], ['schemes', 'Schemes', 'name, outlay, coverage'], ['data', 'Data', 'NFHS, PLFS, MPI, SDG India Index, Census - with year'], ['committees', 'Committees & judgements', 'those that apply'], ['groups', 'Vulnerable-group lens', 'who is affected and how']]],
-        [/international relations/i, [['agreements', 'Treaties, agreements & groupings', 'the instruments involved'], ['stand', "India's stand & strategic interests", 'what India wants and why'], ['data', 'Key data', 'trade, investment, diaspora, defence numbers - with year'], ['precedents', 'Past similar episodes', 'earlier comparable events'], ['options', "India's options & leverage", 'diplomatic choices']]],
-        [/economy|infrastructure/i, [['data', 'Key data', 'latest numbers with year from Economic Survey, Union Budget, RBI, NSO, NITI Aayog'], ['framework', 'Policy & regulatory framework', 'schemes, laws, regulators'], ['committees', 'Committee reports', 'expert committee / task force reports that apply'], ['comparison', 'International comparison', 'indices, peer countries']]],
-        [/agricultur/i, [['data', 'Data', 'MSP, production, procurement, stocks - with year'], ['schemes', 'Schemes & policies', 'name and purpose'], ['committees', 'Committees', 'e.g. Swaminathan, Shanta Kumar, Dalwai - whichever apply'], ['impact', 'Farmer-level impact & constraints', 'who gains, who loses']]],
-        [/science|technolog/i, [['concept', 'The concept in simple words', 'two or three lines'], ['programmes', "India's missions, agencies & programmes", 'names and what they do'], ['applications', 'Applications vs risks', 'benefits and concerns'], ['regulation', 'Ethical, legal & regulatory aspects', 'rules, gaps']]],
-        [/environment|disaster/i, [['concept', 'Concept & data', 'latest numbers with year'], ['conventions', "International conventions & India's commitments", 'e.g. NDCs, CBD, Ramsar'], ['laws', 'Laws & institutions', 'NGT, CPCB, Forest Rights Act, Disaster Management Act etc.'], ['judgements', 'Judgements', 'those that apply'], ['reports', 'Reports & indices', 'e.g. EPI, IPCC, Global Risk reports']]],
-        [/security/i, [['threat', 'Threat landscape & data', 'official data (MHA, NCRB) with year'], ['laws', 'Laws & agencies', 'UAPA, NIA, AFSPA etc. - whichever apply'], ['committees', 'Committees & reports', 'those that apply'], ['external', 'External linkage', 'cross-border dimension']]],
-        [/society/i, [['legal', 'Constitutional & legal angle', 'Articles, Acts'], ['data', 'Data', 'Census, NFHS, PLFS - with year'], ['concepts', 'Sociological concepts & thinkers', 'to enrich the answer'], ['policy', 'Policy responses', 'schemes and laws']]],
-        [/geograph/i, [['explanation', 'Geographical explanation', 'causes and processes'], ['data', 'Data, places & maps', 'locations, numbers'], ['cases', 'Case examples', 'India and the world']]],
-        [/history|culture|art|independence/i, [['background', 'Historical background', 'period, people, sources'], ['significance', 'Significance & legacy', 'why it matters'], ['facts', 'Key facts for revision', 'dates, places, people']]],
-        [/ethic|integrity|aptitude|probity|thinker/i, [['dimensions', 'Ethical dimensions & stakeholders', 'values in conflict'], ['concepts', 'Concepts, thinkers & short quotes', 'to use in the answer'], ['case', 'Case-study angle', 'the dilemma and the options'], ['lessons', 'Lessons for public administration', 'what a civil servant should learn']]]
-    ];
-    const DEFAULT_TK = [['data', 'Key data', 'numbers with year'], ['framework', 'Laws, schemes & institutions', 'those that apply'], ['committees', 'Committees, judgements & reports', 'those that apply']];
-    const toolkitFor = name => { const f = TK.find(t => t[0].test(name || '')); return (f ? f[1] : DEFAULT_TK).map(([k, t, h]) => ({ k, t, h })); };
-
-    // ---------- storage (IndexedDB) ----------
-    let issues = [], meta = {}, srcs = [], notes = [], pend = [], idb = null, loaded = false;
-    const OTHER = 'Other / not matched';
-    const safeUrl = u => { const t = String(u || '').trim(); return /^https:\/\/[^\s<>"']+$/i.test(t) ? t : ''; };   // only https links are ever shown as links
-    const cleanSources = l => (Array.isArray(l) ? l : []).map(x => ({ title: String((x && x.title) || '').slice(0, 200), uri: safeUrl(x && x.uri) })).filter(x => x.title || x.uri);
-    const openDb = () => new Promise((res, rej) => { const r = indexedDB.open('ca_v1', 2); r.onupgradeneeded = () => { const d = r.result; [['issues', 'id'], ['meta', 'key'], ['srcs', 'id'], ['notes', 'id']].forEach(([n, k]) => { if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, { keyPath: k }); }); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-    const getAll = st => new Promise((res, rej) => { const rq = idb.transaction(st).objectStore(st).getAll(); rq.onsuccess = () => res(rq.result || []); rq.onerror = () => rej(rq.error); });
-    const putMany = (st, list) => new Promise((res, rej) => {
-        if (!idb) return rej(new Error('Browser storage is not available in this mode (private window?).'));
-        const tx = idb.transaction(st, 'readwrite'), o = tx.objectStore(st); list.forEach(x => o.put(x)); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error || new Error('Save cancelled'));
-    });
-    const delOne = (st, id) => new Promise((res, rej) => { if (!idb) return rej(new Error('Browser storage is not available.')); const tx = idb.transaction(st, 'readwrite'); tx.objectStore(st).delete(id); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error); });
+    const taxText = () => tax.map(s => `${s.name}: ${s.topics.join(', ')}`).join('\n');
+    function loadTax() { let t = ''; try { t = localStorage.getItem(TAX_KEY) || ''; } catch (e) {} tax = parseTax(t || STARTER); }
+    function saveTax(text) { try { localStorage.setItem(TAX_KEY, text); } catch (e) {} tax = parseTax(text); }
     async function load() {
-        try { idb = await openDb(); issues = await getAll('issues'); issues.forEach(i => { if (i.sources) i.sources = cleanSources(i.sources); }); srcs = await getAll('srcs'); notes = await getAll('notes'); pend = notes.filter(n => n.pending); notes = notes.filter(n => !n.pending); (await getAll('meta')).forEach(m => { meta[m.key] = m; }); }
-        catch (e) { idb = null; issues = []; console.warn('[ca] storage unavailable', e); }
-        try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
+        if (loading) return; loading = true; loadTax();
+        try { db = await openDb(); rows = await dbAll(); } catch (e) { rows = []; console.warn('[CA] storage unavailable', e); }
         loaded = true; render();
     }
-
-    // ---------- state ----------
-    const ui = { mode: 'issues', gs: 'GS2', subject: 'ALL', topic: 'ALL', month: 'ALL', kind: 'ALL', newest: false, q: '', sel: null, overlay: false, scanMonth: 'ALL', scan: { running: false, stop: false, msg: '', done: 0, total: 0 }, building: {}, err: {} };
-    try { const v = JSON.parse(localStorage.getItem('ca_ui_v1')); if (v) ['gs', 'subject', 'topic', 'month', 'kind', 'newest'].forEach(k => { if (v[k] !== undefined) ui[k] = v[k]; }); } catch (e) {}
-    const saveUi = () => { try { localStorage.setItem('ca_ui_v1', JSON.stringify({ gs: ui.gs, subject: ui.subject, topic: ui.topic, month: ui.month, kind: ui.kind, newest: ui.newest })); } catch (e) {} };
-    const monthList = () => { const out = []; let [y, m] = START.split('-').map(Number); const n = new Date(), ey = n.getFullYear(), em = n.getMonth() + 1; while (y < ey || (y === ey && m <= em)) { out.push(`${y}-${pad(m)}`); m++; if (m > 12) { m = 1; y++; } } return out; };
-    const mLabel = k => { const [y, m] = k.split('-'); return MN[Number(m) - 1] + ' ' + y; };
-    const mShort = k => { const [y, m] = k.split('-'); return MN[Number(m) - 1].slice(0, 3) + ' ' + y; };
-    const dShort = d => { const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[3])} ${MN[Number(m[2]) - 1].slice(0, 3)}` : ''; };
-
-    // ---------- AI (Gemini with Google Search; same engine and keys as the explanation writer) ----------
-    const errText = e => { try { return window.explainError ? (window.explainError(e.message || String(e)).why || e.message) : (e.message || String(e)); } catch (_) { return e.message || String(e); } };
-    function ask(prompt, maxTokens) {
-        if (!window.aiGenerate) return Promise.reject(new Error('The AI engine is not ready. Reload the page.'));
-        return window.aiGenerate({ id: 'ca_tool', exam: 'CA', year: '' }, { prompt, requireSearch: true, geminiOnly: true, maxTokens: maxTokens || 8192, maxSources: 14, timeoutMs: 110000 });
-    }
-    function jsonFrom(text, open, close) {
-        const t = String(text || '').replace(/```json\s*/gi, '').replace(/```/g, '');
-        const a = t.indexOf(open), b = t.lastIndexOf(close);
-        if (a < 0 || b <= a) throw new Error('The AI did not return the expected format. Try again.');
-        return JSON.parse(t.slice(a, b + 1).replace(/,\s*([\]}])/g, '$1'));
-    }
-    const strs = (x, n) => (Array.isArray(x) ? x : (x ? [x] : [])).map(v => typeof v === 'string' ? v : (v && (v.point || v.text) ? String(v.point || v.text) : '')).map(v => v.trim()).filter(Boolean).slice(0, n || 6);
-    const SRC_RULE = 'Use Google Search. Use ONLY information found in PIB (pib.gov.in), other Government of India websites (.gov.in, .nic.in), The Hindu and The Indian Express. Ignore every other source. If something is not covered by these sources, leave it out. Never invent anything.';
-
-    function scanPrompt(gs, sub, topics, month, tracked) {
-        const [y, m] = month.split('-').map(Number), now = new Date();
-        const last = (now.getFullYear() === y && now.getMonth() + 1 === m) ? now.getDate() : new Date(y, m, 0).getDate();
-        return `You are a UPSC Civil Services current affairs analyst (Mains-focused). Today is ${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.
-Task: find the MAJOR developments between ${y}-${pad(m)}-01 and ${y}-${pad(m)}-${pad(last)} in the subject "${sub}" (${GS_NAME[gs]}) that UPSC could ask about.
-${SRC_RULE}
-Pick only issues that are widely discussed, relevant to the syllabus topics below, and likely to give an analytical or application-based Mains question. Skip routine news, party politics without policy content, and minor events. Return 3 to 8 issues (fewer is fine; return [] if nothing important).
-Syllabus topics of this subject: ${topics.join('; ')}
-${tracked && tracked.length ? 'Issues ALREADY tracked for this subject (titles): ' + tracked.join(' | ') + '\nIf a development of this month is a NEW EVENT in one of these tracked issues (a new order, report, amendment, agreement, data release or a new reason for the same issue to be in the news), add the extra field "sameAs" with that tracked title copied EXACTLY, and make "summary" describe only what is new this month. For a new issue use "sameAs": "".\n' : ''}Return ONLY a JSON array. Each element:
-{"title": "short issue title, max 12 words", "date": "YYYY-MM-DD main date of the development", "topic": "exactly one topic from the list above", "summary": "3 to 4 plain-English sentences a normal reader can follow: what happened, who is involved, and why it matters (no jargon without a short explanation)", "whyUpsc": "one line: the Mains angle", "prelims": true or false (true ONLY if a direct fact-based MCQ is realistic), "pyqKeywords": ["3 to 5 specific keywords or phrases (Act names, Article numbers, scheme or institution names) to find related past questions"]}`;
-    }
-    // notes from sources marked "quotable reference" (Economic Survey, Budget, reports...) that match an issue
-    function refNotes(it, limit) {
-        const text = it.title + ' ' + it.summary + ' ' + it.topic + ' ' + (it.pyqKeys || []).join(' '), T = toks(text);
-        return notes.map(n => { const src = srcs.find(x => x.id === n.srcId) || (n.srcRef ? { ref: true } : null); if (!src || !src.ref || n.gs !== it.gs || n.subject !== it.subject) return null; const W = toks(n.title + ' ' + n.facts.join(' ')); let c = 0; T.forEach(w => { if (W.has(w)) c++; }); return { n, c: c + (n.topic === it.topic ? 2 : 0) }; }).filter(x => x && x.c >= 2).sort((a, b) => b.c - a.c).slice(0, limit || 8).map(x => x.n);
-    }
-    function refBlock(it) {
-        const r = refNotes(it, 8); if (!r.length) return '';
-        return '\nREFERENCE DATA from the aspirant\'s own trusted sources (an exception to the source rule above: you MAY quote these figures and facts, and you must cite each one as [Ref: source name, pages]; use only the ones that really fit this issue, and never change a number):\n' + r.map(n => `- ${n.title} (${n.srcName} ${n.pages}): ${n.facts.slice(0, 6).join(' ')}`).join('\n').slice(0, 5000);
-    }
-    function briefPrompt(it) {
-        const tk = toolkitFor(it.subject);
-        return `You are a UPSC Mains answer-writing mentor. Build a compact brief on this current affairs issue so an aspirant can write a high-scoring answer.
-Issue: ${it.title}
-${it.gs} > ${it.subject} > ${it.topic}. Date: ${it.date || it.month}. Summary: ${it.summary}${(it.updates && it.updates.length) ? '\nLater developments in this same issue: ' + it.updates.map(u => monthName(u.month) + ': ' + u.text).join(' || ') : ''}
-${SRC_RULE} Do not invent facts, figures, Article numbers, judgement names or committee names; if unsure, leave it out. Put the year with every number. End each bullet that states a fact with its source type in brackets: [PIB], [Govt site], [The Hindu] or [Indian Express].
-Write in simple, clear language that any normal reader can understand; explain every technical term the first time you use it. Give enough detail for real conceptual clarity (what the issue is, why it arose, how it works, who is affected) but do not pad. At most 8 bullets in each list, each bullet at most 40 words.${refBlock(it)}
-Return ONLY this JSON object:
-{
- "explainer": "8 to 12 plain-English sentences: what this issue is about, the background, how the thing works, why it is in the news now, who it affects and why it matters - written so that someone new to the subject understands it. Explain terms in brackets.",
- "facts": ["what happened: who, what, when, key numbers"],
- "background": "2-3 lines of context",
- "sections": {
-${tk.map(t => `  "${t.k}": ["${t.t}: ${t.h}"]`).join(',\n')}
- },
- "debate": {"supporters": ["arguments in favour"], "critics": ["arguments against or concerns"]},
- "wayForward": [{"point": "a concrete reform or action", "basis": "the committee / commission / judgement / report / 2nd ARC / international practice behind it, or empty"}],
- "valueAddition": ["data, index ranks, terms, examples, case studies or a short quote that make an answer stand out"],
- "answerHook": "one line: in what kind of question and how to use this issue",
- "likelyQuestions": ["1 or 2 probable Mains questions in UPSC style"],
- "prelims": {"relevant": true or false, "facts": ["only the few facts an MCQ could test; empty if not relevant"]},
- "pyqKeywords": ["3 to 6 specific keywords"]
-}`;
+    function fit(s, t) {
+        const ns = norm(s), S = tax.find(x => norm(x.name) === ns) || (ns.length > 2 ? tax.find(x => norm(x.name).includes(ns) || ns.includes(norm(x.name))) : null);
+        if (!S) return { s: OTHER, t: 'Other' };
+        const nt = norm(t), T = S.topics.find(x => norm(x) === nt) || (nt ? S.topics.find(x => norm(x).includes(nt) || nt.includes(norm(x))) : null);
+        return { s: S.name, t: T || 'Other' };
     }
 
-    // ---------- scanning a subject month by month ----------
-    const scanKey = (gs, sub, mo) => `scan:${gs}:${sub}:${mo}`;
-    const GENERIC = new Set(['the', 'and', 'for', 'with', 'from', 'into', 'over', 'new', 'govt', 'government', 'india', 'indian', 'union', 'centre', 'central', 'state', 'states', 'policy', 'scheme', 'issue']);
-    const toks = t => new Set(norm(t).split(' ').filter(w => w.length > 2 && !GENERIC.has(w)));
-    function sameIssue(a, b) { const A = toks(a), B = toks(b); if (!A.size || !B.size) return false; let c = 0; A.forEach(w => { if (B.has(w)) c++; }); return (c >= 3 && c / Math.min(A.size, B.size) >= 0.7) || c / (A.size + B.size - c) >= 0.55; }
-    const monthName = m => { const [y, mm] = String(m).split('-'); return MN[Number(mm) - 1] + ' ' + y; };
-    function matchTopic(topics, t) { const n = norm(t); if (!n) return ''; return topics.find(x => norm(x) === n) || topics.find(x => norm(x).includes(n) || n.includes(norm(x))) || ''; }
-    async function scanMonth(gs, sub, mo) {
-        const subj = (taxonomy()[gs] || []).find(x => x.name === sub), topics = subj && subj.topics.length ? subj.topics : [sub];
-        const tracked = issues.filter(i => i.gs === gs && i.subject === sub).map(i => i.title).slice(-40);
-        const out = await ask(scanPrompt(gs, sub, topics, mo, tracked), 6000);
-        const arr = jsonFrom(out.text, '[', ']'); if (!Array.isArray(arr)) throw new Error('The AI did not return a list. Try again.');
-        const verified = out.sources.some(okSource), fresh = [], touched = [];
-        const lastDay = (() => { const [yy, mm] = mo.split('-').map(Number); return new Date(yy, mm, 0).getDate(); })();
-        arr.forEach(x => {
-            const title = String((x && x.title) || '').trim(); if (title.length < 6) return;
-            const id = 'ca_' + hash(norm(gs + '|' + sub + '|' + title));
-            let date = String(x.date || '').trim(); const dm = date.match(new RegExp('^' + mo + '-(\\d{2})')); if (!dm || Number(dm[1]) < 1 || Number(dm[1]) > lastDay) date = '';   // a date outside the scanned month is not trusted: shown as "date not clear"
-            const pool = issues.filter(i => i.gs === gs && i.subject === sub).concat(fresh);
-            let ex = null;
-            const tied = String(x.sameAs || '').trim(); if (tied) ex = pool.find(i => norm(i.title) === norm(tied)) || null;
-            if (!ex) ex = pool.find(i => i.id === id) || pool.find(i => sameIssue(i.title, title)) || null;
-            const summary = String(x.summary || '').trim(), why = String(x.whyUpsc || '').trim();
-            if (ex) {   // same issue seen again: keep ONE card and add a dated update to it
-                const ups = ex.updates = ex.updates || [];
-                if (ex.month === mo || ups.some(u => u.month === mo && (sameIssue(u.text, summary) || norm(u.text) === norm(summary)))) return;   // already known for this month (re-scan)
-                ups.push({ month: mo, date, text: summary || title, whyUpsc: why, ts: Date.now() });
-                ex.updatedTs = Date.now(); if (ex.brief) ex.briefStale = true;
-                if (!fresh.includes(ex) && !touched.includes(ex)) touched.push(ex);
-                return;
-            }
-            fresh.push({ id, gs, subject: sub, topic: matchTopic(topics, x.topic) || OTHER, month: mo, date, title, summary, whyUpsc: why, prelims: x.prelims === true, pyqKeys: strs(x.pyqKeywords, 6), verified, createdTs: Date.now(), brief: null, updates: [] });
+    // ---------- AI ----------
+    const taxForPrompt = () => tax.map(s => `- ${s.name}: ${s.topics.concat(['Other']).join(' | ')}`).join('\n');
+    function sortPrompt(src, text) {
+        return `You are helping a UPSC aspirant organise current affairs. The text below comes from "${src}" (a magazine, newspaper or notes).
+
+TASK: list ONLY the news / article HEADINGS (the title of each news item, editorial, explainer or analysis) and put each under the best SUBJECT and TOPIC from the list below.
+IGNORE completely: page headers and footers, page numbers, dates, the publisher / coaching name, phone numbers, website and social handles, advertisements, section banners (like "Polity", "Prelims Pointers"), bylines, the body paragraphs, sub-headings inside an article, quiz questions and tables. If one heading is broken over two lines, join it. Keep the heading words as printed (do not rewrite or shorten them).
+
+SUBJECTS and TOPICS (copy the names exactly; use topic "Other" if no topic of that subject fits; if no subject fits, subject "Other"):
+${taxForPrompt()}
+
+Return ONLY a JSON array, no commentary: [{"h":"heading text","s":"Subject","t":"Topic"}]
+${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
+    }
+    function parseArr(t) {
+        t = String(t || '').replace(/```json|```/gi, ''); const a = t.indexOf('['); if (a < 0) return [];
+        let body = t.slice(a); const b = body.lastIndexOf(']'); if (b > 0) { try { const r = JSON.parse(body.slice(0, b + 1)); if (Array.isArray(r)) return r; } catch (e) {} }
+        const cut = body.lastIndexOf('},'); if (cut > 0) { try { return JSON.parse(body.slice(0, cut + 1) + ']'); } catch (e) {} }   // the answer was cut off: keep what is complete
+        return [];
+    }
+    const aiOk = () => window.aiGenerate && window.aiHasKeys && window.aiHasKeys();
+    async function ask(prompt, parts) {
+        const out = await window.aiGenerate({ id: 'cah_' + Date.now() }, { prompt, noSearch: true, maxTokens: 8000, parts: parts || undefined, geminiOnly: !!parts, gap: 500 });
+        return parseArr(out.text);
+    }
+    async function store(items, src, issue) {
+        let added = 0, dups = 0; const have = new Set(rows.map(r => r.id)), add = [];
+        items.forEach(it => {
+            const text = String((it && it.h) || '').replace(/\s+/g, ' ').trim(); if (text.length < 8) return;
+            const id = hash(norm(src) + '|' + norm(text)); if (have.has(id)) { dups++; return; } have.add(id);
+            const f = fit(it.s, it.t); add.push({ id, src, issue, subject: f.s, topic: f.t, text, ts: Date.now() + added, read: false }); added++;
         });
-        if (fresh.length || touched.length) await putMany('issues', fresh.concat(touched));
-        fresh.forEach(f => issues.push(f));
-        const m = { key: scanKey(gs, sub, mo), ts: Date.now(), n: fresh.length, upd: touched.length, verified }; await putMany('meta', [m]); meta[m.key] = m;
-        return { added: fresh.length, updated: touched.length };
+        if (add.length) { if (db) await dbPut(add); rows = rows.concat(add); }
+        return { added, dups };
     }
-    async function runScan() {
-        if (ui.scan.running) return;
-        if (ui.subject === 'ALL') { pop({ title: 'Pick a subject first', type: 'warn', html: '<div>Choose a GS paper and a subject in the filters, then press Scan. The scan reads one subject at a time so the results stay accurate.</div>' }); return; }
-        if (ui.gs === 'ALL' || ui.gs === 'ESSAY') { pop({ title: 'Pick one GS paper', type: 'warn', html: '<div>The news scan works on one GS paper and one subject at a time. Choose GS1, GS2, GS3 or GS4 and a subject.</div>' }); return; }
-        const gs = ui.gs, sub = ui.subject, months = ui.scanMonth === 'ALL' ? monthList() : [ui.scanMonth];
-        ui.scan = { running: true, stop: false, msg: 'Starting...', done: 0, total: months.length }; render();
-        let added = 0, updated = 0, stoppedFor = '';
-        for (const mo of months) {
-            if (ui.scan.stop) break;
-            ui.scan.msg = `Reading ${mLabel(mo)} news for ${sub}...`; render();
-            try { const r = await scanMonth(gs, sub, mo); added += r.added; updated += r.updated; ui.scan.done++; }
-            catch (e) { stoppedFor = errText(e); break; }
+
+    // ---------- reading a file into chunks ----------
+    const fileB64 = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(f); });
+    const fileTxt = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = rej; r.readAsText(f); });
+    function splitText(t, n) { const out = []; let cur = ''; String(t).split('\n').forEach(l => { if ((cur + l).length > n && cur) { out.push(cur); cur = ''; } cur += l + '\n'; }); if (cur.trim()) out.push(cur); return out; }
+    async function pdfChunks(file) {
+        if (!window.pdfjsLib) throw new Error('PDF reader is not loaded yet. Check the internet connection and reload the page.');
+        const doc = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise, N = doc.numPages, pages = [];
+        for (let p = 1; p <= N; p++) {
+            const pg = await doc.getPage(p), c = await pg.getTextContent(), H = (pg.view[3] - pg.view[1]) || 842, y0 = pg.view[1] || 0;
+            pages.push({ n: p, pg, items: c.items.filter(i => i.str && i.str.trim()).map(i => ({ str: i.str, y: i.transform[5], f: Math.min(1, Math.max(0, 1 - (i.transform[5] - y0) / H)) })) });
         }
-        const done = ui.scan.done, total = ui.scan.total;
-        ui.scan = { running: false, stop: false, msg: stoppedFor ? `Stopped after ${done} of ${total} months: ${stoppedFor}` : `Done. ${added} new issue(s) and ${updated} update(s) to existing issues, from ${done} month(s).`, done, total };
-        if (stoppedFor) pop({ title: 'Scan stopped', type: 'warn', html: `<div>${esc(stoppedFor)}</div><div class="text-xs text-gray-400">Months already scanned are saved. Press Scan again later to continue with the remaining months.</div>` });
+        // text that repeats on many pages at the same place (banners, headers, footers, page numbers) is dropped
+        const key = i => i.str.trim().toLowerCase().replace(/\d/g, '#') + '@' + Math.round(i.f * 150), cnt = {};
+        pages.forEach(P => { const seen = new Set(); P.items.forEach(i => { if (i.f > 0.22 && i.f < 0.84) return; const k = key(i); if (!seen.has(k)) { seen.add(k); cnt[k] = (cnt[k] || 0) + 1; } }); });
+        const minRep = Math.max(3, Math.floor(N * 0.3));
+        pages.forEach(P => {
+            let prevY = null, txt = '';
+            P.items.forEach(i => { if ((i.f <= 0.22 || i.f >= 0.84) && (cnt[key(i)] || 0) >= minRep) return; if (prevY !== null && Math.abs(i.y - prevY) > 2) txt += '\n'; else if (prevY !== null) txt += ' '; txt += i.str; prevY = i.y; });
+            P.text = txt.trim();
+        });
+        const chunks = []; let tp = [], tl = 0, ip = [];
+        const flushT = () => { if (tp.length) { chunks.push({ label: 'pages ' + tp[0].n + (tp.length > 1 ? '-' + tp[tp.length - 1].n : ''), text: tp.map(x => x.text).join('\n\n') }); tp = []; tl = 0; } };
+        const flushI = async () => {
+            if (!ip.length) return; const parts = [];
+            for (const P of ip) { const vp = P.pg.getViewport({ scale: 1.5 }), cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height; await P.pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise; parts.push({ inlineData: { mimeType: 'image/jpeg', data: cv.toDataURL('image/jpeg', 0.75).split(',')[1] } }); }
+            chunks.push({ label: 'scanned pages ' + ip[0].n + (ip.length > 1 ? '-' + ip[ip.length - 1].n : ''), parts }); ip = [];
+        };
+        for (const P of pages) {
+            if (P.text.length >= 60) { if (ip.length) await flushI(); tp.push(P); tl += P.text.length; if (tl > 7000 || tp.length >= 4) flushT(); }
+            else { flushT(); ip.push(P); if (ip.length >= 2) await flushI(); }
+        }
+        flushT(); await flushI();
+        return chunks;
+    }
+    async function makeChunks(files, pasted) {
+        const chunks = [];
+        if (String(pasted || '').trim()) splitText(pasted, 7000).forEach((t, i) => chunks.push({ label: 'pasted text ' + (i + 1), text: t }));
+        for (const f of files) {
+            if (/pdf/i.test(f.type) || /\.pdf$/i.test(f.name)) (await pdfChunks(f)).forEach(c => chunks.push(c));
+            else if (/^image\//.test(f.type)) chunks.push({ label: f.name, parts: [{ inlineData: { mimeType: f.type, data: await fileB64(f) } }] });
+            else splitText(await fileTxt(f), 7000).forEach((t, i) => chunks.push({ label: f.name + ' ' + (i + 1), text: t }));
+        }
+        return chunks;
+    }
+    const setMsg = t => { ui.run.msg = t; const el = root && root.querySelector('#cah-msg'); if (el) el.textContent = t; };
+    async function runAdd() {
+        const src = ui.srcName.trim();
+        if (!src) { setMsg('Type the source name first (for example: The Hindu, PIB, Vision IAS Magazine).'); return; }
+        if (!ui.files.length && !ui.pasted.trim()) { setMsg('Upload a PDF / image or paste the text first.'); return; }
+        if (!aiOk()) { setMsg('Add a Gemini API key in the API Key Vault first.'); return; }
+        ui.run = { on: true, stop: false, msg: 'Reading the file...' }; render();
+        let added = 0, dups = 0, fail = 0, last = '';
+        try {
+            const chunks = await makeChunks(ui.files, ui.pasted);
+            if (!chunks.length) throw new Error('No readable text was found in the file.');
+            for (let i = 0; i < chunks.length; i++) {
+                if (ui.run.stop) break;
+                setMsg(`Reading part ${i + 1} of ${chunks.length} (${chunks[i].label})... ${added} headings added so far`);
+                try { const items = await ask(sortPrompt(src, chunks[i].text || ''), chunks[i].parts); const r = await store(items, src, ui.issueLbl.trim()); added += r.added; dups += r.dups; if (!items.length) last = 'part ' + (i + 1) + ' gave no headings'; }
+                catch (e) { fail++; last = String((e && e.message) || e).slice(0, 160); if (e && (e.kind === 'quota' || e.kind === 'key' || e.kind === 'busy')) break; }
+            }
+            const msg = `Done: ${added} headings added${dups ? ', ' + dups + ' already present' : ''}${fail ? ', ' + fail + ' part(s) failed (' + last + ') - press the button again to retry them, finished parts are not duplicated' : ''}${ui.run.stop ? ' (stopped)' : ''}.`;
+            ui.run = { on: false, stop: false, msg }; if (!fail) { ui.files = []; ui.pasted = ''; }
+        } catch (e) { ui.run = { on: false, stop: false, msg: 'Could not finish: ' + String((e && e.message) || e).slice(0, 200) }; }
+        render();
+    }
+    async function resort(ids, label) {
+        if (!aiOk()) { pop({ title: 'Key needed', type: 'warn', html: '<div>Add a Gemini API key in the API Key Vault first.</div>' }); return; }
+        const list = rows.filter(r => ids.includes(r.id)); if (!list.length) return;
+        ui.run = { on: true, stop: false, msg: 'Re-sorting...' }; render(); let done = 0;
+        try {
+            for (let i = 0; i < list.length; i += 60) {
+                if (ui.run.stop) break; const part = list.slice(i, i + 60); setMsg(`Re-sorting ${label}: ${done}/${list.length}`);
+                const prompt = `Put each numbered UPSC current-affairs heading under the best SUBJECT and TOPIC from this list (copy names exactly; topic "Other" if no topic fits; subject "Other" if no subject fits):\n${taxForPrompt()}\n\nHEADINGS:\n${part.map((r, k) => (k + 1) + '. ' + r.text).join('\n')}\n\nReturn ONLY a JSON array: [{"i":1,"s":"Subject","t":"Topic"}]`;
+                const out = await window.aiGenerate({ id: 'cah_rs' }, { prompt, noSearch: true, maxTokens: 6000, gap: 500 }), arr = parseArr(out.text), up = [];
+                arr.forEach(a => { const r = part[(parseInt(a.i, 10) || 0) - 1]; if (!r) return; const f = fit(a.s, a.t); if (r.subject !== f.s || r.topic !== f.t) { r.subject = f.s; r.topic = f.t; up.push(r); } });
+                if (up.length && db) await dbPut(up); done += part.length;
+            }
+            ui.run = { on: false, stop: false, msg: `Re-sorted ${done} headings.` };
+        } catch (e) { ui.run = { on: false, stop: false, msg: 'Re-sort stopped: ' + String((e && e.message) || e).slice(0, 160) }; }
         render();
     }
 
-    // ---------- brief for one issue ----------
-    async function buildBrief(id) {
-        const it = issues.find(x => x.id === id); if (!it || ui.building[id]) return;
-        ui.building[id] = true; ui.err[id] = ''; render();
-        try {
-            const out = await ask(briefPrompt(it), 8192);
-            const b = jsonFrom(out.text, '{', '}'), tk = toolkitFor(it.subject), sec = {};
-            tk.forEach(t => { const v = strs(b.sections && b.sections[t.k], 8).filter(x => x.toLowerCase().indexOf(t.t.toLowerCase() + ': ' + t.h.toLowerCase()) !== 0); if (v.length) sec[t.k] = v; });
-            it.brief = {
-                explainer: String(b.explainer || '').trim(), facts: strs(b.facts, 9), background: String(b.background || '').trim(), sections: sec,
-                supporters: strs(b.debate && b.debate.supporters, 5), critics: strs(b.debate && b.debate.critics, 5),
-                wayForward: (Array.isArray(b.wayForward) ? b.wayForward : []).map(w => ({ point: String((w && (w.point || w.text)) || (typeof w === 'string' ? w : '')).trim(), basis: String((w && w.basis) || '').trim() })).filter(w => w.point).slice(0, 6),
-                valueAddition: strs(b.valueAddition, 6), answerHook: String(b.answerHook || '').trim(), likelyQuestions: strs(b.likelyQuestions, 3),
-                prelimsRelevant: !!(b.prelims && b.prelims.relevant), prelimsFacts: strs(b.prelims && b.prelims.facts, 5)
-            };
-            if (!it.brief.facts.length && !it.brief.wayForward.length) throw new Error('The AI returned an empty brief. Try again.');
-            const k = strs(b.pyqKeywords, 6); if (k.length) it.pyqKeys = Array.from(new Set([...k, ...(it.pyqKeys || [])])).slice(0, 8);
-            it.prelims = it.prelims || it.brief.prelimsRelevant;
-            const allowed = out.sources.filter(okSource);
-            it.sources = cleanSources(allowed); it.sourcesDropped = out.sources.length - allowed.length;
-            it.verified = allowed.length > 0; it.briefTs = Date.now(); it.briefStale = false; delete it._pyq;
-            await putMany('issues', [it]);
-        } catch (e) { ui.err[id] = errText(e); }
-        ui.building[id] = false; render();
-    }
-
-    // ---------- links to past questions ----------
-    // 'Judiciary - structure, organization and functioning' -> ['judiciary'];  'Significant provisions and Basic Structure' -> ['significant provisions', 'basic structure']
-    const topicKeys = t => Array.from(new Set(String(t || '').split(/\s+-\s+|:/)[0].split(/,|\band\b/i).map(norm).filter(k => k.length >= 6)));
-    function pyqFor(it) {
-        if (it._pyq && it._pyq.k === (it.pyqKeys || []).join('|')) return it._pyq;
-        const direct = (it.pyqKeys || []).map(norm).filter(k => k.length >= 4);
-        const has = (txt, keys) => keys.some(k => (' ' + txt + ' ').includes(' ' + k + ' '));
-        const P = typeof pyqDatabase !== 'undefined' ? pyqDatabase : [], M = window.mainsApi ? window.mainsApi.all() : [];
-        const pT = new Map(P.map(q => [q, norm((q.question || '') + ' ' + (q.options || []).join(' '))])), mT = new Map(M.map(q => [q, norm(q.question)]));
-        const pd = P.filter(q => has(pT.get(q), direct)), md = M.filter(q => has(mT.get(q), direct));
-        const pdSet = new Set(pd), mdSet = new Set(md), tk = topicKeys(it.topic);
-        const r = { k: (it.pyqKeys || []).join('|'), pd, md, pt: tk.length ? P.filter(q => !pdSet.has(q) && has(pT.get(q), tk)) : [], mt: tk.length ? M.filter(q => !mdSet.has(q) && has(mT.get(q), tk)) : [] };
-        it._pyq = r; return r;
-    }
-    function showPyq(id, kind) {
-        const it = issues.find(x => x.id === id); if (!it) return; const r = pyqFor(it);
-        const L = ['A', 'B', 'C', 'D'];
-        const pRow = q => `<div class="border border-gray-700/60 rounded-lg p-3 space-y-1"><div class="text-[11px] text-sky-300 font-sans">${esc(q.exam)} ${esc(q.year)}${q.theme ? ' &middot; ' + esc(q.theme) : ''}</div><div class="text-sm text-gray-100 font-pyq-text">${esc(q.question)}</div><div class="text-xs text-gray-400 font-pyq-text">${(q.options || []).map((o, i) => `<span class="${(q.officialKey && L[i] === q.officialKey) || o === q.correctAnswer ? 'text-emerald-300 font-bold' : ''}">(${L[i].toLowerCase()}) ${esc(o)}</span>`).join(' &nbsp; ')}</div></div>`;
-        const mRow = q => `<div class="border border-gray-700/60 rounded-lg p-3 space-y-1"><div class="text-[11px] text-violet-300 font-sans">${esc(q.year)} ${esc(q.paper)} Q${esc(q.qNo)}${q.marks ? ' &middot; ' + esc(q.marks) + ' marks' : ''}${q.words ? ' &middot; ' + esc(q.words) + ' words' : ''}</div><div class="text-sm text-gray-100 font-pyq-text whitespace-pre-line">${esc(q.question)}</div></div>`;
-        const byYear = (a, b) => (b.year - a.year) || String(a.qNo || '').localeCompare(String(b.qNo || ''));
-        const part = (title, list, row) => list.length ? `<div class="text-xs font-bold text-gray-300 mt-2">${title} (${list.length})</div>${list.slice().sort(byYear).slice(0, 40).map(row).join('')}${list.length > 40 ? `<div class="text-xs text-gray-500">Showing the latest 40.</div>` : ''}` : '';
-        const isP = kind === 'prelims', d = isP ? r.pd : r.md, t = isP ? r.pt : r.mt, row = isP ? pRow : mRow;
-        const body = part('On this issue (matched by its keywords: ' + esc((it.pyqKeys || []).join(', ')) + ')', d, row) + part('On the same topic (' + esc(it.topic) + ')', t, row) || '';
-        pop({ title: `${isP ? 'Prelims' : 'Mains'} questions: ${it.title.slice(0, 60)}`, type: 'info', html: `<div class="space-y-2 max-h-[60vh] overflow-y-auto pr-1">${body || '<div class="text-sm text-gray-400">No past question found for these keywords.</div>'}</div><div class="text-[11px] text-gray-500">Matching is by keywords, so check each question for relevance.</div>` });
-    }
-
-    // ---------- rendering ----------
-    const sel = 'bg-black/30 border border-gray-600 rounded-lg px-2 py-1 text-xs text-gray-200';
-    function filtered() {
-        const q = norm(ui.q);
-        let l = issues.filter(i => (ui.gs === 'ALL' || i.gs === ui.gs) && (ui.subject === 'ALL' || i.subject === ui.subject) && (ui.topic === 'ALL' || i.topic === ui.topic) && (ui.month === 'ALL' || i.month === ui.month || (i.updates || []).some(u => u.month === ui.month)) && (ui.kind === 'ALL' || (ui.kind === 'M' ? !(i.prelims || (i.brief && i.brief.prelimsRelevant)) : (i.prelims || (i.brief && i.brief.prelimsRelevant)))) && (!q || norm(i.title + ' ' + i.summary + ' ' + i.topic).includes(q)));
-        const sk = i => ((ui.month !== 'ALL' && i.month !== ui.month) ? ((i.updates || []).find(u => u.month === ui.month) || {}).date || ui.month + '-99' : i.date || i.month + '-99');
-        l.sort((a, b) => String(sk(a)).localeCompare(String(sk(b))) * (ui.newest ? -1 : 1));
-        return l;
-    }
-    function card(i) {
-        const bt = i.brief ? '<span class="text-emerald-400" title="Brief ready"><i class="fa-solid fa-circle-check"></i></span>' : '';
-        return `<button type="button" data-ca="open" data-id="${esc(i.id)}" class="w-full text-left bg-card p-3 rounded-xl border border-gray-700/60 hover:border-sky-500/60 transition space-y-1 ${ui.sel === i.id ? 'ca-sel' : ''}">
-            <div class="flex items-start gap-2"><span class="text-[11px] text-gray-400 flex-none pt-0.5">${esc(dShort(i.date) || '')}</span><span class="text-sm font-semibold text-gray-100 flex-1">${esc(i.title)}</span>${bt}</div>
-            <div class="text-xs text-gray-400">${esc(i.summary)}</div>
-            <div class="flex flex-wrap gap-1.5 text-[10px]"><span class="px-1.5 py-0.5 rounded border border-sky-500/30 bg-sky-500/10 text-sky-300">${esc(i.topic)}</span>${i.prelims ? '<span class="px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-amber-300">Prelims-likely</span>' : ''}${(i.updates || []).length ? `<span class="px-1.5 py-0.5 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">Updated ${esc(mShort(i.updates[i.updates.length - 1].month))}${i.updates.length > 1 ? ' (+' + i.updates.length + ')' : ''}</span>` : ''}${i.briefStale ? '<span class="px-1.5 py-0.5 rounded border border-amber-500/30 text-amber-300">Brief outdated</span>' : ''}${i.verified === false ? '<span class="px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-rose-300">No allowed source</span>' : ''}</div></button>`;
-    }
-    const bullets = l => `<ul class="list-disc pl-5 space-y-1 text-sm text-gray-200">${l.map(x => `<li>${esc(x)}</li>`).join('')}</ul>`;
-    const sect = (title, inner, cls) => inner ? `<div class="ca-sec space-y-1 ${cls || ''}"><div class="text-xs font-bold uppercase tracking-wide text-sky-300 font-sans">${title}</div>${inner}</div>` : '';
-    function detail(it) {
-        if (!it) return '<div class="text-xs text-gray-500 p-4">Pick an issue on the left to see its brief.</div>';
-        const b = it.brief, id = esc(it.id), r = pyqFor(it), busy = ui.building[it.id];
-        const chip = (t, c) => `<span class="px-2 py-0.5 rounded border ${c}">${t}</span>`;
-        let h = `<div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-4">
-            <div class="flex items-start justify-between gap-3"><div class="space-y-1"><div class="flex flex-wrap gap-1.5 text-[11px] font-sans">${chip(esc(it.gs), 'border-gray-600 text-gray-300')}${chip(esc(it.subject), 'border-gray-600 text-gray-300')}${chip(esc(it.topic), 'border-sky-500/30 bg-sky-500/10 text-sky-300')}${chip(it.date ? esc(dShort(it.date)) + ' ' + esc(it.month.slice(0, 4)) : esc(mLabel(it.month)) + ' (exact date not clear)', 'border-gray-600 text-gray-400')}</div>
-                <div class="text-base font-bold text-gray-100">${esc(it.title)}</div></div>
-                <button type="button" data-ca="close" class="ca-close text-gray-400 hover:text-white px-2" title="Close"><i class="fa-solid fa-xmark"></i></button></div>
-            <div class="text-sm text-gray-300">${esc(it.summary)}</div>
-            ${it.whyUpsc ? `<div class="text-xs text-violet-300"><i class="fa-solid fa-bullseye"></i> UPSC angle: ${esc(it.whyUpsc)}</div>` : ''}
-            ${b && b.explainer ? `<div class="rounded-lg border border-sky-500/40 bg-sky-900/10 p-3 space-y-1"><div class="text-xs font-bold uppercase tracking-wide text-sky-300 font-sans"><i class="fa-solid fa-book-open"></i> The issue in simple words</div><div class="text-sm text-gray-100 leading-relaxed whitespace-pre-line">${esc(b.explainer)}</div></div>` : ''}
-            ${(it.updates || []).length ? `<div class="rounded-lg border border-emerald-500/40 bg-emerald-900/10 p-3 space-y-1.5"><div class="text-xs font-bold uppercase tracking-wide text-emerald-300 font-sans"><i class="fa-solid fa-clock-rotate-left"></i> Later developments in this issue</div>${it.updates.slice().sort((a, b) => String(a.date || a.month).localeCompare(String(b.date || b.month))).map(u => `<div class="text-sm text-gray-200"><span class="text-[11px] text-emerald-300 font-sans">${esc(u.date ? dShort(u.date) + ' ' + u.month.slice(0, 4) : mLabel(u.month))}</span> - ${esc(u.text)}${u.whyUpsc ? ` <span class="text-xs text-violet-300">(${esc(u.whyUpsc)})</span>` : ''}</div>`).join('')}</div>` : ''}
-            ${it.briefStale ? '<div class="rounded-lg border border-amber-500/40 bg-amber-900/10 p-2 text-xs text-amber-200"><i class="fa-solid fa-triangle-exclamation"></i> New developments were added after this brief was built. Press <b>Rebuild</b> below to include them.</div>' : ''}
-            <div class="flex flex-wrap gap-2 text-xs font-sans">
-                <button type="button" data-ca="pyq" data-kind="prelims" data-id="${id}" class="px-3 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20">Prelims PYQs: <b>${r.pd.length}</b> on this issue &middot; ${r.pt.length} on topic</button>
-                <button type="button" data-ca="pyq" data-kind="mains" data-id="${id}" class="px-3 py-1.5 rounded-lg border border-violet-500/40 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20">Mains PYQs: <b>${r.md.length}</b> on this issue &middot; ${r.mt.length} on topic</button>
-                ${r.pd.length ? '<span class="px-2 py-1.5 rounded-lg border border-amber-500/40 text-amber-300">Asked in Prelims before</span>' : ''}${(it.prelims || (b && b.prelimsRelevant)) ? '<span class="px-2 py-1.5 rounded-lg border border-amber-500/40 text-amber-300">Prelims-likely</span>' : ''}</div>`;
-        if (busy) h += '<div class="text-sm text-sky-300"><i class="fa-solid fa-spinner fa-spin"></i> Reading PIB, government sites, The Hindu and The Indian Express and building the brief... (about a minute)</div>';
-        else if (ui.err[it.id]) h += `<div class="rounded-lg border border-rose-500/40 bg-rose-900/10 p-3 text-xs text-rose-200 space-y-2"><div>${esc(ui.err[it.id])}</div><button type="button" data-ca="build" data-id="${id}" class="px-3 py-1.5 bg-sky-600 text-white rounded-lg font-bold">Try again</button></div>`;
-        else if (!b) h += `<button type="button" data-ca="build" data-id="${id}" class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-bold"><i class="fa-solid fa-wand-magic-sparkles"></i> Build brief</button>`;
-        else {
-            const tk = toolkitFor(it.subject);
-            h += (it.verified ? `<div class="text-[11px] text-emerald-400"><i class="fa-solid fa-circle-check"></i> At least one allowed source (PIB / government site / The Hindu / The Indian Express) was found.${it.sourcesDropped ? ' ' + it.sourcesDropped + ' other link(s) were also read by the search and are not shown, so check key facts against the sources below.' : ''}</div>` : '<div class="rounded-lg border border-rose-500/40 bg-rose-900/10 p-2 text-[11px] text-rose-200"><i class="fa-solid fa-triangle-exclamation"></i> No PIB / government / The Hindu / Indian Express source was found for this brief. Treat it as unverified and check before using.</div>');
-            h += sect('What happened', bullets(b.facts));
-            h += sect('Background', b.background ? `<div class="text-sm text-gray-200">${esc(b.background)}</div>` : '');
-            tk.forEach(t => { if (b.sections[t.k] && b.sections[t.k].length) h += sect(esc(t.t), bullets(b.sections[t.k])); });
-            if (b.supporters.length || b.critics.length) h += sect('Ongoing debate', `<div class="grid sm:grid-cols-2 gap-3"><div><div class="text-[11px] font-bold text-emerald-300 mb-1">In favour</div>${bullets(b.supporters)}</div><div><div class="text-[11px] font-bold text-rose-300 mb-1">Concerns</div>${bullets(b.critics)}</div></div>`);
-            if (b.wayForward.length) h += sect('Way forward', `<ul class="space-y-1.5 text-sm text-gray-200">${b.wayForward.map(w => `<li><i class="fa-solid fa-arrow-right text-sky-400 text-[10px]"></i> ${esc(w.point)}${w.basis ? ` <span class="text-[11px] px-1.5 py-0.5 rounded border border-gray-600 text-gray-400">${esc(w.basis)}</span>` : ''}</li>`).join('')}</ul>`);
-            if (b.valueAddition.length) h += `<div class="rounded-lg border border-emerald-500/40 bg-emerald-900/10 p-3 space-y-1"><div class="text-xs font-bold uppercase tracking-wide text-emerald-300 font-sans"><i class="fa-solid fa-gem"></i> Value addition</div>${bullets(b.valueAddition)}</div>`;
-            if (b.answerHook) h += `<div class="rounded-lg border border-violet-500/40 bg-violet-900/10 p-3 text-sm text-violet-100"><b class="text-violet-300 text-xs uppercase tracking-wide font-sans">How to use it:</b> ${esc(b.answerHook)}</div>`;
-            if (b.likelyQuestions.length) h += sect('Likely questions', bullets(b.likelyQuestions));
-            if (b.prelimsRelevant && b.prelimsFacts.length) h += `<div class="rounded-lg border border-amber-500/40 bg-amber-900/10 p-3 space-y-1"><div class="text-xs font-bold uppercase tracking-wide text-amber-300 font-sans">For Prelims</div>${bullets(b.prelimsFacts)}</div>`;
-            h += `<div class="text-xs text-gray-400 space-y-1"><div class="font-bold text-gray-300 font-sans">Sources</div>${(it.sources || []).length ? (it.sources || []).map(s => safeUrl(s.uri) ? `<div><a href="${esc(safeUrl(s.uri))}" target="_blank" rel="noopener noreferrer" class="text-sky-300 hover:underline">${esc(domainOf(s))}</a></div>` : `<div class="text-gray-500">${esc(domainOf(s))} (no safe link)</div>`).join('') : '<div>None from the allowed list.</div>'}${it.sourcesDropped ? `<div class="text-gray-500">${it.sourcesDropped} other link(s) were also found by the search and are not shown because they are not from the allowed list.</div>` : ''}</div>`;
-            h += `<div class="flex flex-wrap gap-4 text-xs font-sans pt-1"><button type="button" data-ca="build" data-id="${id}" class="text-sky-300 hover:underline"><i class="fa-solid fa-rotate"></i> Rebuild</button><button type="button" data-ca="copy" data-id="${id}" class="text-sky-300 hover:underline"><i class="fa-regular fa-copy"></i> Copy notes</button></div>`;
-        }
-        h += refPanel(it) + relatedNotes(it);
-        h += `<div class="text-xs font-sans"><button type="button" data-ca="delete" data-id="${id}" class="text-red-300 hover:underline">Delete this issue</button></div></div>`;
-        return h;
+    // ---------- view ----------
+    const srcOrder = () => { const first = {}; rows.forEach(r => { first[r.src] = Math.min(first[r.src] === undefined ? Infinity : first[r.src], r.ts); }); return Object.keys(first).sort((a, b) => first[a] - first[b]); };
+    function copyText(sub, top) {
+        const so = srcOrder(); let out = '';
+        const subs = [...tax.map(s => s.name), ...Array.from(new Set(rows.map(r => r.subject))).filter(s => !tax.some(t => t.name === s))].filter(s => !sub || s === sub);
+        subs.forEach(s => {
+            const rs = rows.filter(r => r.subject === s && (!top || r.topic === top)); if (!rs.length) return; out += (out ? '\n' : '') + s.toUpperCase() + '\n';
+            const tops = Array.from(new Set(rs.map(r => r.topic))); const tpo = (tax.find(t => t.name === s) || { topics: [] }).topics; tops.sort((a, b) => (tpo.indexOf(a) < 0 ? 999 : tpo.indexOf(a)) - (tpo.indexOf(b) < 0 ? 999 : tpo.indexOf(b)));
+            tops.forEach(t => { out += '\n' + t + '\n'; so.forEach(sr => { const h = rs.filter(r => r.topic === t && r.src === sr); if (h.length) out += sr + '\n' + h.map(r => '- ' + r.text).join('\n') + '\n'; }); });
+        });
+        return out.trim();
     }
     function render() {
-        const el = document.getElementById('ca-root'); if (!el) return;
-        if (!loaded) { el.innerHTML = '<div class="text-xs text-gray-400 p-4">Loading Current Affairs...</div>'; return; }
-        const tax = taxonomy(), subs = tax[ui.gs] || [];
-        if (ui.subject !== 'ALL' && !subs.some(s => s.name === ui.subject)) { ui.subject = 'ALL'; ui.topic = 'ALL'; }
-        const subj = subs.find(s => s.name === ui.subject), topics = subj ? subj.topics.concat([OTHER]) : [];   // 'Others' is always offered: issues / notes that fit no syllabus topic are filed there
-        if (ui.topic !== 'ALL' && !topics.includes(ui.topic)) ui.topic = 'ALL';
-        const months = monthList(), base = issues.filter(i => (ui.gs === 'ALL' || i.gs === ui.gs) && (ui.subject === 'ALL' || i.subject === ui.subject) && (ui.topic === 'ALL' || i.topic === ui.topic));
-        const list = filtered(), bySel = issues.find(i => i.id === ui.sel);
-        const scanned = m => ui.subject !== 'ALL' && meta[scanKey(ui.gs, ui.subject, m)];
-        const mt = (k, t, ic) => `<button type="button" data-ca="mode" data-m="${k}" class="px-3 py-1.5 rounded-lg border font-semibold ${ui.mode === k ? 'bg-sky-600 text-white border-sky-400' : 'border-gray-600 text-gray-300'}"><i class="fa-solid ${ic}"></i> ${t}</button>`;
-        let h = `<div class="flex flex-wrap gap-2 text-xs">${mt('issues', 'Issues (news scan)', 'fa-newspaper')}${mt('sources', 'My Sources &amp; Notes', 'fa-book-open-reader')}</div><div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-3">
-            <div class="flex flex-wrap items-center justify-between gap-2"><div><div class="text-sm font-bold text-sky-300 flex items-center gap-2"><i class="fa-solid fa-newspaper"></i> Current Affairs <span class="text-[11px] font-normal text-gray-500">from June 2026</span></div>
-                <div class="text-[11px] text-gray-500">Sources: asked to use PIB, Government websites, The Hindu and The Indian Express; links from other sites are not shown. Issue-based, built for Mains; Prelims-likely items are flagged.</div></div>
-                <div class="flex gap-3 text-xs"><button type="button" data-ca="export" class="text-sky-300 hover:underline"><i class="fa-solid fa-download"></i> Export</button><button type="button" data-ca="import" class="text-sky-300 hover:underline"><i class="fa-solid fa-file-import"></i> Import</button><input type="file" id="ca-import-file" accept="application/json,.json" class="hidden"></div></div>
-            <div class="flex flex-wrap items-center gap-2 text-xs text-gray-300">
-                <select id="ca-gs" class="${sel}">${FILTER_GS.map(g => `<option value="${g}" ${ui.gs === g ? 'selected' : ''}>${esc(GS_NAME[g])}</option>`).join('')}</select>
-                <select id="ca-sub" class="${sel}"><option value="ALL">All subjects</option>${subs.map(s => `<option value="${esc(s.name)}" ${ui.subject === s.name ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
-                <select id="ca-topic" class="${sel}" ${ui.subject === 'ALL' ? 'disabled' : ''}><option value="ALL">All topics</option>${topics.map(t => `<option value="${esc(t)}" ${ui.topic === t ? 'selected' : ''}>${esc(t === OTHER ? 'Others (not matched to a topic)' : t)}</option>`).join('')}</select>
-                <select id="ca-kind" class="${sel}"><option value="ALL">Mains + Prelims</option><option value="M" ${ui.kind === 'M' ? 'selected' : ''}>Mains only</option><option value="P" ${ui.kind === 'P' ? 'selected' : ''}>Prelims-likely only</option></select>
-                <input id="ca-q" value="${esc(ui.q)}" placeholder="Search issues..." class="${sel} w-44">
-                <button type="button" data-ca="order" class="text-sky-300 hover:underline">${ui.newest ? 'Newest first' : 'Oldest first'}</button></div>
-            <div class="flex flex-wrap gap-1.5 text-[11px]" style="${ui.mode === 'sources' ? 'display:none' : ''}"><button type="button" data-ca="month" data-m="ALL" class="px-2.5 py-1 rounded-lg border ${ui.month === 'ALL' ? 'bg-sky-600 text-white border-sky-400' : 'border-gray-600 text-gray-300'}">All months (${base.length})</button>${months.map(m => `<button type="button" data-ca="month" data-m="${m}" class="px-2.5 py-1 rounded-lg border ${ui.month === m ? 'bg-sky-600 text-white border-sky-400' : 'border-gray-600 text-gray-300'}">${esc(mShort(m))} (${base.filter(i => i.month === m || (i.updates || []).some(u => u.month === m)).length})${scanned(m) ? ' &#10003;' : ''}</button>`).join('')}</div>
-            <div class="flex flex-wrap items-center gap-2 text-xs border-t border-gray-700/60 pt-3" style="${ui.mode === 'sources' ? 'display:none' : ''}"><span class="text-gray-400">Find news for ${ui.subject === 'ALL' ? '<i>(pick a subject)</i>' : '<b class="text-gray-200">' + esc(ui.subject) + '</b>'}:</span>
-                <select id="ca-scanmonth" class="${sel}"><option value="ALL">All months since June 2026</option>${months.map(m => `<option value="${m}" ${ui.scanMonth === m ? 'selected' : ''}>${esc(mLabel(m))}</option>`).join('')}</select>
-                ${ui.scan.running ? `<button type="button" data-ca="stop" class="px-3 py-1.5 bg-red-600 text-white rounded-lg font-bold">Stop</button>` : `<button type="button" data-ca="scan" class="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg font-bold"><i class="fa-solid fa-magnifying-glass"></i> Scan news</button>`}
-                <span class="text-gray-400">${esc(ui.scan.msg)}${ui.scan.running ? ` (${ui.scan.done}/${ui.scan.total})` : ''}</span></div></div>`;
-        if (ui.mode === 'sources') h += `<div class="space-y-3">${sourcesView()}</div>`;
-        else {
-        h += `<div class="ca-grid"><div class="space-y-3">` + notePanel();
-        if (!list.length) h += `<div class="bg-card p-6 rounded-xl border border-gray-700/60 text-xs text-gray-400 text-center space-y-1"><div>No issues here yet.</div><div>${ui.subject === 'ALL' ? 'Pick a subject, then press <b>Scan news</b>.' : 'Press <b>Scan news</b> to find this subject\'s major developments from June 2026.'}</div></div>`;
-        else {
-            const groups = {}; list.forEach(i => { (groups[i.month] = groups[i.month] || []).push(i); });
-            Object.keys(groups).sort((a, b) => a.localeCompare(b) * (ui.newest ? -1 : 1)).forEach(m => { h += `<div class="text-xs font-bold text-gray-300 pt-1">${esc(mLabel(m))} <span class="text-gray-500 font-normal">(${groups[m].length})</span></div>${groups[m].map(card).join('')}`; });
-        }
-        h += `</div><div class="ca-detail ${ui.overlay ? 'open' : ''}" id="ca-detail">${ui.selNote && notes.some(n => n.id === ui.selNote) ? noteDetail(notes.find(n => n.id === ui.selNote)) : detail(bySel)}</div></div>`;
-        }
-        const keepQ = document.activeElement && document.activeElement.id === 'ca-q', pos = keepQ ? document.activeElement.selectionStart : 0;
-        el.innerHTML = h;
-        if (keepQ) { const q = document.getElementById('ca-q'); q.focus(); try { q.setSelectionRange(pos, pos); } catch (e) {} }
-        el.onchange = e => {
-            const t = e.target.id;
-            if (t === 'ca-gs') { ui.gs = e.target.value; ui.subject = 'ALL'; ui.topic = 'ALL'; ui.sel = null; }
-            else if (t === 'ca-sub') { ui.subject = e.target.value; ui.topic = 'ALL'; }
-            else if (t === 'ca-topic') ui.topic = e.target.value;
-            else if (t === 'ca-kind') ui.kind = e.target.value;
-            else if (t === 'ca-scanmonth') { ui.scanMonth = e.target.value; return; }
-            else if (t === 'ca-import-file') { importFile(e.target.files[0]); return; }
-            else if (t === 'ca-src-file') { onFiles(e.target.files); return; }
-            else if (e.target.dataset && e.target.dataset.ref) { const sr = srcs.find(x => x.id === e.target.dataset.ref); if (sr) { sr.ref = e.target.checked; putMany('srcs', [sr]).catch(() => {}); } ui.dropCache = true; render(); return; }
-            else if (t === 'ca-redo-old') { sst.redoOld = e.target.checked; render(); if (sst.auto) kickAuto(); return; }
-            else if (t === 'ca-stype') { sst.type = e.target.value; try { localStorage.setItem('ca_src_type_sel', sst.type); } catch (x) {} return; }
-            else if (e.target.dataset && e.target.dataset.sid) { const sr = srcs.find(x => x.id === e.target.dataset.sid); if (sr) { sr.type = e.target.value === 'Untyped' ? '' : e.target.value; putMany('srcs', [sr]).catch(() => {}); } render(); return; }
-            else return;
-            saveUi(); render();
-        };
-        el.oninput = e => { if (e.target.id === 'ca-q') { ui.q = e.target.value; render(); } else if (e.target.id === 'ca-paste') sst.paste = e.target.value; else if (e.target.id === 'ca-paste-name') sst.pasteName = e.target.value; };
-        el.onclick = onClick;
-    }
-    async function onClick(e) {
-        const b = e.target.closest('[data-ca]'); if (!b) return;
-        const a = b.dataset.ca, id = b.dataset.id;
-        if (a === 'open') { ui.sel = id; ui.selNote = null; ui.overlay = true; render(); }
-        else if (a === 'opennote') { ui.selNote = id; ui.sel = null; ui.overlay = true; render(); }
-        else if (a === 'close') { ui.overlay = false; ui.selNote = null; render(); }
-        else if (a === 'mode') { ui.mode = b.dataset.m; render(); }
-        else if (a === 'togglenotes') { ui.notesOpen = ui.notesOpen === false; render(); }
-        else if (a === 'addfiles') { const f = document.getElementById('ca-src-file'); if (f) f.click(); }
-        else if (a === 'addpaste') addPasted();
-        else if (a === 'ftype') { sst.fType = b.dataset.v; render(); }
-        else if (a === 'addtype') pop({ title: 'New material type', type: 'info', html: '<div class="text-xs text-gray-400">For example: Monthly magazine name, a coaching module, a YouTube notes pack.</div><input id="ca-newtype" maxlength="30" placeholder="Type name" class="w-full bg-black/40 border border-gray-600 rounded-lg px-3 py-2 text-sm text-gray-100"><div class="flex gap-2"><button type="button" id="ca-yes" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold">Add</button><button type="button" id="ca-no" class="px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-bold">Cancel</button></div>',
-            onOpen: (box, close) => { box.querySelector('#ca-no').onclick = close; box.querySelector('#ca-yes').onclick = () => { const v = box.querySelector('#ca-newtype').value.trim().slice(0, 30); if (v && !allTypes().some(t => t.toLowerCase() === v.toLowerCase())) { try { localStorage.setItem('ca_src_types_v1', JSON.stringify(loadCustom().concat([v]))); } catch (x) {} } if (v) { sst.type = allTypes().find(t => t.toLowerCase() === v.toLowerCase()) || v; try { localStorage.setItem('ca_src_type_sel', sst.type); } catch (x) {} } close(); render(); }; } });
-        else if (a === 'makenotes') { const sr = srcs.find(x => x.id === id); if (sr && srcLeft(sr) === 0) askConfirm('Make the notes again?', `<div class="text-sm">This reads <b>${esc(sr.name)}</b> again in the new point-wise format (${sr.chunks.length} AI calls) and replaces its old notes part by part. Old notes are kept for any part where nothing new comes back.</div>`, 'Make again', () => makeNotes(id, { redo: true })); else makeNotes(id); }
-        else if (a === 'autonotes') toggleAuto();
-        else if (a === 'srcstop') { sst.stop = true; sst.auto = false; sst.autoMsg = 'Stopped.'; render(); }
-        else if (a === 'organise') organise(b.dataset.g, b.dataset.s, b.dataset.t);
-        else if (a === 'dlnotes') downloadSourceNotes();
-        else if (a === 'latestnotes') showLatest();
-        else if (a === 'mergenotes') mergeNotesDialog();
-        else if (a === 'unmerge') { try { await unmerge(id, b.dataset.u); } catch (err) { pop({ title: 'Could not separate', type: 'error', html: `<div>${esc(err.message)}</div>` }); } render(); }
-        else if (a === 'delnote') { try { const nn = notes.find(n => n.id === id); if (nn) await releaseUpdates(nn); await delOne('notes', id); notes = notes.filter(n => n.id !== id); } catch (err) { pop({ title: 'Could not delete', type: 'error', html: `<div>${esc(err.message)}</div>` }); } render(); }
-        else if (a === 'delsrc') {
-            const sr = srcs.find(x => x.id === id); if (!sr) return;
-            pop({ title: 'Delete this source?', type: 'warn', html: `<div class="text-sm">Delete <b>${esc(sr.name)}</b>? You can keep the ${sr.notes || 0} notes made from it - they stay in all filters (material type, GS, topic) and in Issues.</div><div class="flex flex-wrap gap-2"><button type="button" id="ca-keep" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold">Delete file, keep notes</button><button type="button" id="ca-yes" class="px-3 py-1.5 bg-red-600 text-white rounded-lg text-xs font-bold">Delete file and notes</button><button type="button" id="ca-no" class="px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-bold">Cancel</button></div>`,
-                onOpen: (box, close) => { box.querySelector('#ca-no').onclick = close; box.querySelector('#ca-keep').onclick = async () => { try { const ty = sr.type || ''; for (const n of notes.filter(x => x.srcId === id)) { n.srcType = ty; n.srcRef = !!sr.ref; await putMany('notes', [n]); } for (const n of pend.filter(x => x.srcId === id)) { n.srcType = ty; n.srcRef = !!sr.ref; await putMany('notes', [n]); } await delOne('srcs', id); srcs = srcs.filter(x => x.id !== id); } catch (err) { pop({ title: 'Could not delete', type: 'error', html: `<div>${esc(err.message)}</div>` }); } close(); render(); }; box.querySelector('#ca-yes').onclick = async () => { try { for (const n of pend.filter(x => x.srcId === id)) await delOne('notes', n.id); pend = pend.filter(x => x.srcId !== id); await purgeUpdates(u => u.srcId === id); for (const n of notes.filter(x => x.srcId === id)) { await releaseUpdates(n); await delOne('notes', n.id); } await delOne('srcs', id); notes = notes.filter(x => x.srcId !== id); srcs = srcs.filter(x => x.id !== id); } catch (err) { pop({ title: 'Could not delete', type: 'error', html: `<div>${esc(err.message)}</div>` }); } close(); render(); }; } });
-        }
-        else if (a === 'month') { ui.month = b.dataset.m; saveUi(); render(); }
-        else if (a === 'order') { ui.newest = !ui.newest; saveUi(); render(); }
-        else if (a === 'scan') runScan();
-        else if (a === 'stop') { ui.scan.stop = true; ui.scan.msg = 'Stopping after this month...'; render(); }
-        else if (a === 'build') { const it = issues.find(x => x.id === id); if (it) { ui.err[id] = ''; buildBrief(id); } }
-        else if (a === 'pyq') showPyq(id, b.dataset.kind);
-        else if (a === 'copy') copyNotes(id);
-        else if (a === 'delete') {
-            const it = issues.find(x => x.id === id); if (!it) return;
-            pop({ title: 'Delete this issue?', type: 'warn', html: `<div>${esc(it.title)}</div><div class="flex gap-2"><button type="button" id="ca-yes" class="px-3 py-1.5 bg-red-600 text-white rounded-lg text-xs font-bold">Delete</button><button type="button" id="ca-no" class="px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-bold">Cancel</button></div>`,
-                onOpen: (box, close) => { box.querySelector('#ca-no').onclick = close; box.querySelector('#ca-yes').onclick = async () => { try { await delOne('issues', id); issues = issues.filter(x => x.id !== id); if (ui.sel === id) { ui.sel = null; ui.overlay = false; } } catch (err) { pop({ title: 'Could not delete', type: 'error', html: `<div>${esc(err.message)}</div>` }); } close(); render(); }; } });
-        }
-        else if (a === 'export') {
-            const blob = new Blob([JSON.stringify({ issues: issues.map(i => { const c = { ...i }; delete c._pyq; return c; }), meta: Object.values(meta) }, null, 2)], { type: 'application/json' }), l = document.createElement('a');
-            l.href = URL.createObjectURL(blob); l.download = `UPSC_Current_Affairs_Backup_${new Date().toISOString().slice(0, 10)}.json`; document.body.appendChild(l); l.click(); l.remove();
-        }
-        else if (a === 'import') { const f = document.getElementById('ca-import-file'); if (f) f.click(); }
-    }
-    async function importFile(file) {
-        if (!file) return;
-        try {
-            const d = JSON.parse(await file.text()), arr = Array.isArray(d) ? d : d.issues;
-            if (!Array.isArray(arr)) throw new Error('This file is not a Current Affairs backup.');
-            const ok = arr.filter(i => i && i.id && i.gs && i.subject && i.title && i.month); ok.forEach(i => { if (i.sources) i.sources = cleanSources(i.sources); }); if (!ok.length) throw new Error('No valid issues found in the file.');
-            await putMany('issues', ok); ok.forEach(r => { const k = issues.findIndex(x => x.id === r.id); if (k >= 0) issues[k] = r; else issues.push(r); });
-            if (Array.isArray(d.meta)) { await putMany('meta', d.meta); d.meta.forEach(m => { meta[m.key] = m; }); }
-            pop({ title: 'Imported', type: 'ok', html: `<div>${ok.length} issues imported. Total: <b>${issues.length}</b>.</div>` });
-        } catch (e) { pop({ title: 'Could not import', type: 'error', html: `<div>${esc(e.message)}</div>` }); }
-        render();
-    }
-    function copyNotes(id) {
-        const it = issues.find(x => x.id === id); if (!it || !it.brief) return; const b = it.brief, tk = toolkitFor(it.subject), L = (t, l) => l && l.length ? `\n${t}\n${l.map(x => '- ' + x).join('\n')}\n` : '';
-        let t = `# ${it.title}\n${it.gs} > ${it.subject} > ${it.topic} | ${it.date}\n\n${it.summary}\n` + L('## What happened', b.facts) + (b.background ? `\n## Background\n${b.background}\n` : '');
-        tk.forEach(x => { t += L('## ' + x.t, b.sections[x.k]); });
-        t += L('## In favour', b.supporters) + L('## Concerns', b.critics) + L('## Way forward', b.wayForward.map(w => w.point + (w.basis ? ' [' + w.basis + ']' : ''))) + L('## Value addition', b.valueAddition) + (b.answerHook ? `\n## How to use it\n${b.answerHook}\n` : '') + L('## Likely questions', b.likelyQuestions) + L('## Sources', (it.sources || []).map(s => domainOf(s) + ' ' + safeUrl(s.uri)));
-        const done = () => pop({ title: 'Copied', type: 'ok', html: '<div>The notes are copied. Paste them into Smart Notes or any document.</div>' });
-        try { navigator.clipboard.writeText(t).then(done, () => pop({ title: 'Could not copy', type: 'warn', html: '<div>Your browser blocked copying.</div>' })); } catch (e) { pop({ title: 'Could not copy', type: 'warn', html: '<div>Your browser blocked copying.</div>' }); }
-    }
-    // ---------- MY SOURCES: upload PDFs / text -> topic-wise notes built around PYQ themes (NotebookLM style) ----------
-    const CHUNK_CHARS = 9000;
-    const SRC_TYPES = ['Magazine', 'CAVA', 'Satvik Bhan', 'Newspaper', 'Daily CA'];
-    const loadCustom = () => { try { const v = JSON.parse(localStorage.getItem('ca_src_types_v1')); return Array.isArray(v) ? v.filter(x => typeof x === 'string') : []; } catch (e) { return []; } };
-    const allTypes = () => Array.from(new Set(SRC_TYPES.concat(loadCustom(), srcs.map(x => x.type).filter(Boolean))));
-    const typeOfSrc = id => { const sr = srcs.find(x => x.id === id); if (sr) return sr.type || 'Untyped'; const n = notes.find(x => x.srcId === id) || pend.find(x => x.srcId === id); return (n && n.srcType) || 'Untyped'; };
-    const nbKey = (gs, sub, tp, ft) => 'nb:' + gs + '|' + sub + '|' + tp + (ft && ft !== 'ALL' ? '#' + ft : '');
-    const sst = { type: (() => { try { return localStorage.getItem('ca_src_type_sel') || 'Magazine'; } catch (e) { return 'Magazine'; } })(), fType: 'ALL', busy: false, stop: false, msg: '', paste: '', pasteName: '', orgBusy: '', auto: false, autoRun: false, redoOld: false, autoMsg: '', lastErr: '' };
-    const mArr = prompt => { const f = window.mainsApi && window.mainsApi.callBatch; if (!f) return Promise.reject(new Error('The AI engine is not ready. Reload the page.')); return f([{ text: prompt }], 'Source notes', false, { timeout: 90000, maxTokens: 16384, budget: 240000, salvage: true }); };
-    async function readPdf(file) {
-        if (!window.pdfjsLib) throw new Error('The PDF reader did not load. Check your internet and reload the page.');
-        const doc = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise; let pages = [], scanned = 0;
-        for (let n = 1; n <= doc.numPages; n++) {
-            sst.msg = `Reading ${file.name}: page ${n} of ${doc.numPages}...`; if (n % 5 === 0) render();
-            const c = await (await doc.getPage(n)).getTextContent(); let y = null, line = '', out = '';
-            for (const it of c.items) { const yy = Math.round(it.transform[5]); if (y !== null && Math.abs(yy - y) > 3) { out += line + '\n'; line = ''; } y = yy; line += it.str + (it.hasEOL ? '\n' : ''); }
-            out += line;
-            const eng = out.split('\n').filter(l => !(/[ऀ-ॿ]/.test(l) && (l.match(/[A-Za-z]/g) || []).length < 12)).map(l => l.replace(/[ऀ-ॿ‌‍]+/g, ' ').replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
-            if (eng.replace(/\s+/g, '').length < 40) { scanned++; pages.push(''); } else pages.push(eng);
-        }
-        // drop running headers / footers / page numbers: lines that repeat on many pages
-        if (pages.length >= 5) {
-            const key = l => l.toLowerCase().replace(/\d+/g, '#').replace(/\s+/g, ' ').trim(), cnt = {};
-            pages.forEach(t => { new Set(t.split('\n').map(key)).forEach(k => { if (k) cnt[k] = (cnt[k] || 0) + 1; }); });
-            const lim = Math.max(3, Math.ceil(pages.filter(Boolean).length * 0.3));
-            pages = pages.map(t => t.split('\n').filter(l => { const k = key(l); return !(/^[#\s\-|.]*$/.test(k) || (cnt[k] >= lim && l.length < 120)); }).join('\n'));
-        }
-        return { pages, scanned };
-    }
-    function makeChunks(pages) {
-        const out = []; let buf = '', a = 0;
-        pages.forEach((t, i) => { if (!t) return; if (!buf) a = i + 1; buf += `\n[page ${i + 1}]\n` + t; if (buf.length >= CHUNK_CHARS) { out.push({ a, b: i + 1, text: buf }); buf = ''; } });
-        if (buf.trim().length > 200) out.push({ a, b: pages.length, text: buf });
-        return out;
-    }
-    async function addSource(name, kind, pages, scanned) {
-        const chunks = makeChunks(pages);
-        if (!chunks.length) throw new Error('No readable text was found. If this is a scanned PDF (pictures of pages), it cannot be read here - paste the text instead.');
-        const rec = { id: 'src_' + hash(name + '|' + Date.now()), type: sst.type, name, kind, pages: pages.length, scanned: scanned || 0, chunks, done: [], notes: 0, ts: Date.now() };
-        await putMany('srcs', [rec]); srcs.push(rec); return rec;
-    }
-    async function onFiles(files) {
-        if (!files || !files.length || sst.busy) return;
-        sst.busy = true; sst.stop = false; render();
-        let added = 0, problems = [];
-        for (const f of Array.from(files)) {
-            try {
-                let pages, scanned = 0;
-                if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') { const r = await readPdf(f); pages = r.pages; scanned = r.scanned; }
-                else { const t = await f.text(); pages = t.match(/[\s\S]{1,3500}/g) || []; }
-                await addSource(f.name, /\.pdf$/i.test(f.name) ? 'pdf' : 'text', pages, scanned); added++;
-                if (scanned) problems.push(`${f.name}: ${scanned} page(s) had no text layer (scanned pictures) and were skipped.`);
-            } catch (e) { problems.push(`${f.name}: ${e.message}`); }
-        }
-        sst.busy = false; sst.msg = added ? `${added} source(s) added. Press "Make notes" on each.` : '';
-        if (problems.length) pop({ title: added ? 'Added, with a note' : 'Could not add', type: added ? 'warn' : 'error', html: `<div class="space-y-1 text-sm">${problems.map(x => `<div>${esc(x)}</div>`).join('')}</div>` });
-        render(); if (sst.auto) kickAuto();
-    }
-    async function addPasted() {
-        const t = sst.paste.trim(); if (t.length < 300) { pop({ title: 'Paste more text', type: 'warn', html: '<div>Paste at least a few paragraphs of the article or magazine text.</div>' }); return; }
-        try { await addSource((sst.pasteName.trim() || 'Pasted text ' + new Date().toLocaleDateString('en-IN')), 'text', t.match(/[\s\S]{1,3500}/g) || [], 0); sst.paste = ''; sst.pasteName = ''; sst.msg = 'Source added. Press "Make notes".'; }
-        catch (e) { pop({ title: 'Could not add', type: 'error', html: `<div>${esc(e.message)}</div>` }); }
-        render(); if (sst.auto) kickAuto();
-    }
-    function catalog() { const tx = taxonomy(); return SRC_GS.map(g => (tx[g] || []).map(s => `${g} > ${s.name}: ${s.topics.join(' | ')}`).join('\n')).join('\n') + '\n(ESSAY = Essay paper themes: use gs "ESSAY", subject "Essay themes" and the exact theme as topic, for philosophical / general / quote-type or broad-theme material that fits an Essay theme better than a GS topic. A note may belong to a GS topic or an Essay theme, whichever suits it best.)'; }
-    const COACHING = /\b(?:vision\s*ias|drishti|insights\s*ias|shankar\s*ias|forum\s*ias|vajiram(?:\s*(?:and|&)\s*ravi)?|byju'?s|unacademy|studyiq|clear\s*ias|next\s*ias|pw\s*only\s*ias|physics\s*wallah|sriram|sri\s*ram|chahal|plutus|iasbaba|ias\s*baba|lukmaan|rau'?s\s*ias|cava|satvik\s*bhan|offline\s*batch)\b/ig;
-    const promoLine = t => /(join\s+(us|our)|subscribe|telegram|whatsapp|call\s*us|download\s+the\s+app|scan\s+the\s+qr|www\.|https?:\/\/|\.com\b|helpline|enrol|admission|batch\s+starts|copyright|all\s+rights\s+reserved)/i.test(t);
-    const cleanLine = (t, strip) => { let x = String(t || '').trim(); if (!x || promoLine(x)) return ''; if (strip) x = x.replace(COACHING, '').replace(/\s{2,}/g, ' ').replace(/^[\s,;:\-]+/, '').trim(); return x; };
-    function typeRules(src) {
-        const t = src.type || '';
-        const common = 'Never write the name of any coaching institute, publisher, magazine, website or teacher, and never copy advertisements, promotional lines, "join us" lines, social-media handles, headers, footers, page numbers, cover-page text, editor notes or QR/offer text.';
-        if (t === 'Magazine') return (src.index && src.index.length)
-            ? `This is a MAGAZINE. Extract content ONLY for the articles listed in the MAGAZINE INDEX below, using the matching article text in the pages given. Ignore the cover page, the index page itself, and anything that is not an indexed article (promotions, editor's note, quizzes, advertisements, running headers/footers). One note per indexed article that appears in this text (an article may continue from the previous part: then note only what is here). ${common}\nMAGAZINE INDEX (article titles):\n${src.index.slice(0, 150).map(i => '- ' + i).join('\n')}`
-            : `This is a MAGAZINE but its index could not be found, so extract only the main UPSC-relevant articles. Ignore the cover page, contents page, promotions, editor's note and running headers/footers. ${common}`;
-        if (t === 'Newspaper') return `This is a NEWSPAPER. Extract ONLY the articles, editorials and op-eds that are important for UPSC (policy, governance, economy, environment, science & tech, international relations, society, security, ethics, culture). Ignore all other news (sports, crime, local, entertainment, business gossip, advertisements, classifieds). One note per important article. ${common}`;
-        if (t === 'Daily CA') return `This is a DAILY CURRENT AFFAIRS compilation. Extract ONLY the news headings (use each heading as the note title) and the facts given under them. ${common} Do not add any commentary that is not under a heading.`;
-        return `Extract ONLY content that is important for UPSC Prelims or Mains. ${common}`;
-    }
-    function notePrompt(src, ch) {
-        return `You are a UPSC mentor making notes from the aspirant's OWN source "${src.name}"${src.type ? ' (type: ' + src.type + ')' : ''}, pages ${ch.a}-${ch.b}.
-Use ONLY the text below. Do not add any fact, number, name or date that is not in the text. Keep numbers, years and names exactly as written.
-${typeRules(src)}
-If nothing in this text qualifies, return [].
-One note per distinct issue / article / heading (at most 5 notes). Put each note under the best place in this syllabus (use the EXACT GS, subject and topic names; if no topic fits write "${OTHER}"; the topic need not come from past questions - any link to the syllabus is fine):
-${catalog()}
-
-For each note give:
-- "gs", "subject", "topic": as above
-- "title": short title (max 12 words)
-- "outline": the NOTES themselves, as a nested bullet outline in the style of good handwritten topper notes. One bullet per line; "- " for a main point, two spaces + "- " for a sub-point, four spaces + "- " for a sub-sub-point. Start main points with a short bold label ending in a colon, like "- **Definition:** ...", "- **Link to MSP:**", "- **Causes:**", "- **Consequences:**", "- **Way forward:**". Wrap the 1 to 3 most important keywords / key phrases / figures of each line in **double asterisks** so they can be highlighted. Do NOT summarise: keep every important point, fact, figure, name, date, provision, scheme, report, argument, example and cause-effect chain that the text gives, in simple clear words, so the notes are comprehensive (usually 12 to 40 lines per note). Do not add a separate "key facts" list - the facts belong inside this outline.
-- "staticLink": one line: which static syllabus concept this connects to
-- "valueAddition": up to 3 items (data, terms, examples, quotes) from the text that can lift an answer
-- "prelimsFacts": up to 4 crisp facts an MCQ could test; empty list if none
-- "likelyQuestion": one Mains-style question UPSC could frame, linking the issue to the static part
-
-TEXT:
-${ch.text}
-
-Return ONLY a JSON array: [{"gs":"","subject":"","topic":"","title":"","outline":"","staticLink":"","valueAddition":[],"prelimsFacts":[],"likelyQuestion":""}]`;
-    }
-    async function findIndex(src) {
-        const txt = (src.chunks[0] && src.chunks[0].text || '').slice(0, 9000);
-        const prompt = `Below is the beginning of a current-affairs MAGAZINE (first pages). Find its table of contents / index and list the TITLES of the articles / sections it lists. Ignore page numbers, advertisements and cover text. If there is no index, return [].
-${txt}
-Return ONLY a JSON array of strings: ["Article title 1", "Article title 2"]`;
-        const arr = await mArr(prompt);
-        return arr.map(x => typeof x === 'string' ? x : (x && (x.title || x.name)) || '').map(x => String(x).trim()).filter(x => x.length > 3 && x.length < 160).slice(0, 150);
-    }
-    const arrStr = (x, n) => (Array.isArray(x) ? x : []).map(v => String(v || '').trim()).filter(Boolean).slice(0, n);
-    const whyFailed = m => { m = String(m || ''); return /copyright|blocked/i.test(m) ? 'blocked by Gemini copyright filter' : /timed out|no answer/i.test(m) ? 'AI took too long' : /quota|429|RESOURCE|rate|busy|503|limit/i.test(m) ? 'AI quota / busy' : /unusable|MAX_TOKENS|JSON|SAFETY|PROHIBITED/i.test(m) ? 'AI reply unreadable' : /API key|No API key|keys/i.test(m) ? 'API key problem' : 'other'; };
-    const noRetry = w => w === 'blocked by Gemini copyright filter' || w === 'API key problem';
-    async function makeNotes(srcId, opts) {
-        const src = srcs.find(x => x.id === srcId); if (!src || sst.busy) return;
-        // redo = remake a source that was already fully read: the old notes of each part are replaced when the new ones arrive (and kept if nothing new comes back)
-        const redo = !!(opts && opts.redo) || src.redo === true;
-        if (redo && src.done.length >= src.chunks.length) src.done = [];
-        if (redo) { src.redo = true; try { await putMany('srcs', [src]); } catch (e) {} }
-        sst.busy = true; sst.stop = false; sst.lastErr = ''; const tx = taxonomy(); let got = 0, failed = 0, doneNow = 0, merged = 0; const failedSet = new Set(), why = {};
-        const errTxt = () => { const c = {}; failedSet.forEach(i => { c[why[i]] = (c[why[i]] || 0) + 1; }); const e = Object.entries(c); return e.length ? ' (' + e.map(([k, v]) => k + ' x' + v).join(', ') + ')' : ''; };
-        if (src.type === 'Magazine' && !src.index) { sst.msg = `${src.name}: finding the magazine index...`; render(); try { src.index = await findIndex(src); await putMany('srcs', [src]); } catch (e) { src.index = null; sst.busy = false; sst.msg = 'Could not read the magazine index: ' + String(e.message || e).slice(0, 140) + ' Press "Make notes" again.'; render(); return; } }
-        const todo = src.chunks.map((c, i) => i).filter(i => !src.done.includes(i)), total = src.chunks.length;
-        const queue = todo.slice();
-        const upd = () => { sst.msg = `${src.name}: ${src.done.length} of ${total} parts read - ${got} notes made${merged ? ' (' + merged + ' joined to older notes as updates)' : ''}${failed ? ', ' + failed + ' part(s) failed' + errTxt() : ''}${sst.stop ? ' - stopping...' : ''}`; render(); };
-        upd();
-        const worker = async () => {
-            while (queue.length && !sst.stop) {
-                const i = queue.shift(), ch = src.chunks[i];
-                try {
-                    const arr = await mArr(notePrompt(src, ch)), recs = [];
-                    arr.forEach((x, k) => {
-                        const strip = src.type === 'Daily CA' || src.type === 'Magazine' || src.type === 'CAVA' || src.type === 'Satvik Bhan', title = cleanLine(x && x.title, strip); if (title.length < 4) return;
-                        const outline = String(x.outline || '').split('\n').map(l => { const m = l.match(/^(\s*)[-*•]\s+(.*)$/); if (!m) return ''; const t = cleanLine(m[2], strip); return t ? ' '.repeat(Math.min(6, Math.floor(m[1].replace(/\t/g, '  ').length / 2) * 2)) + '- ' + t : ''; }).filter(Boolean).slice(0, 90).join('\n'); const facts = outline.split('\n').map(l => l.replace(/^\s*- /, '').replace(/\*\*/g, '')); if (facts.length < 2) return;
-                        let gs = SRC_GS.find(g => g === String(x.gs || '').toUpperCase().replace(/\s/g, '')) || '', sub = '', topic = OTHER;
-                        if (gs === 'ESSAY') { sub = 'Essay themes'; topic = matchTopic(ESSAY_T, x.topic || x.subject) || OTHER; }
-                        const order = sub ? [] : (gs ? [gs].concat(SRC_GS.filter(g => g !== gs)) : SRC_GS);
-                        for (const g of order) { const s2 = (tx[g] || []).find(s => norm(s.name) === norm(x.subject)) || (tx[g] || []).find(s => norm(s.name).includes(norm(x.subject)) && norm(x.subject).length > 3); if (s2) { gs = g; sub = s2.name; topic = matchTopic(s2.topics, x.topic) || OTHER; break; } }
-                        if (!sub) { gs = gs || 'GS2'; sub = String(x.subject || 'Other').trim() || 'Other'; }
-                        recs.push({ id: 'nt_' + hash(src.id + '|' + i + '|' + norm(title)), srcId: src.id, srcName: src.name, outline, pages: ch.a === ch.b ? 'p. ' + ch.a : 'pp. ' + ch.a + '-' + ch.b, gs, subject: sub, topic, title, facts, staticLink: String(x.staticLink || '').trim(), valueAddition: arrStr(x.valueAddition, 4).map(f => cleanLine(f, strip)).filter(Boolean), prelimsFacts: arrStr(x.prelimsFacts, 5).map(f => cleanLine(f, strip)).filter(Boolean), likelyQuestion: cleanLine(x.likelyQuestion, strip), ts: Date.now() });
-                    });
-                    const stage = !redo ? recs.filter(r => !notes.some(n => n.id === r.id)) : [];   // brand-new notes wait in the review list until the aspirant saves them
-                    if (stage.length) { stage.forEach(r => { r.pending = true; }); await putMany('notes', stage); stage.forEach(r => { const k = pend.findIndex(n => n.id === r.id); if (k >= 0) pend[k] = r; else pend.push(r); }); }
-                    const liveRecs = recs.filter(r => !stage.includes(r));
-                    if (liveRecs.length) {
-                        if (redo) { const pg = ch.a === ch.b ? 'p. ' + ch.a : 'pp. ' + ch.a + '-' + ch.b, keep = new Set(recs.map(r => r.id)), old = notes.filter(n => n.srcId === src.id && n.pages === pg && !keep.has(n.id)); for (const o of old) { await releaseUpdates(o); await delOne('notes', o.id); notes.splice(notes.indexOf(o), 1); } await purgeUpdates(u => u.srcId === src.id && u.pages === pg && !keep.has(u.id)); }
-                        const rid = new Set(liveRecs.map(r => r.id)); await purgeUpdates(u => rid.has(u.id)); liveRecs.forEach(r => { const o = notes.find(n => n.id === r.id); if (o && o.updates && o.updates.length) r.updates = o.updates; });   // a note made again keeps its updates; a stale update copy of it is removed
-                        await putMany('notes', liveRecs); liveRecs.forEach(r => { const k = notes.findIndex(n => n.id === r.id); if (k >= 0) notes[k] = r; else notes.push(r); });
-                        merged += await autoMerge(liveRecs.map(r => r.id));   // the same issue already noted from another source / part: join it as an update
-                    }
-                    got += recs.length; if (failedSet.delete(i)) { failed = failedSet.size; delete why[i]; } src.done.push(i); if (src.done.length >= total) src.redo = false; src.notes = cntSrc(src.id); await putMany('srcs', [src]); doneNow++;
-                } catch (e) { failedSet.add(i); failed = failedSet.size; why[i] = whyFailed(e.message); console.warn('[notes]', e.message); sst.lastErr = String(e.message || e).slice(0, 160); }
-                upd();
-            }
-        };
-        await Promise.all(Array.from({ length: Math.min(3, todo.length || 1) }, worker));
-        // one automatic second try for the parts that failed for a temporary reason (slow / busy / unreadable reply)
-        const again = [...failedSet].filter(i => !noRetry(why[i]));
-        if (again.length && !sst.stop) {
-            sst.msg = `${src.name}: trying the ${again.length} failed part(s) once more...`; render(); await new Promise(r => setTimeout(r, 4000));
-            again.forEach(i => queue.push(i));
-            await Promise.all(Array.from({ length: Math.min(2, again.length) }, worker));
-        }
-        sst.busy = false; const stopped = sst.stop; sst.stop = false;
-        sst.msg = `${stopped ? 'Stopped' : 'Done'}: ${src.name} - ${src.done.length} of ${total} parts read, ${cntSrc(src.id)} notes${merged ? ' (' + merged + ' joined to older notes of the same issue)' : ''}.${failed ? ' ' + failed + ' part(s) failed' + errTxt() + ' - last error: ' + (sst.lastErr || '') + '. Press "Make notes" again to retry them.' : ''}`;
-        render();
-    }
-    // ---------- one switch for ALL uploaded sources: ON = notes keep being made for every source (and for sources added later); OFF = stops ----------
-    const srcLeft = s => s.chunks.length - s.done.length;
-    const needsUpgrade = s => notes.some(n => n.srcId === s.id && !n.outline);   // notes made before the point-wise outline format existed
-    async function savePending(ids) {
-        const list = pend.filter(n => !ids || ids.includes(n.id)); if (!list.length) return 0;
-        list.forEach(n => { delete n.pending; }); await saveNotes(list);
-        const set = new Set(list.map(n => n.id)); pend = pend.filter(n => !set.has(n.id)); list.forEach(n => notes.push(n));
-        const j = await autoMerge(list.map(n => n.id)); render(); return j;
-    }
-    function showLatest() {
-        const ft = sst.fType, ok = n => ft === 'ALL' || typeOfSrc(n.srcId) === ft;
-        const np = pend.filter(ok).sort((a, b) => (b.ts || 0) - (a.ts || 0)), lv = notes.filter(ok).sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, Math.max(0, 12 - np.length));
-        const l = np.concat(lv);
-        if (!l.length) { pop({ title: 'No notes yet', type: 'info', html: '<div class="text-sm">Add a source and make notes first.</div>' }); return; }
-        const when = t => t ? new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
-        const tx = taxonomy();
-        const card = n => `<div class="rounded-lg border ${n.pending ? 'border-amber-500/60' : 'border-gray-700'} p-3 space-y-1.5" data-nid="${esc(n.id)}"><div class="flex items-start gap-2"><div class="text-sm font-bold text-gray-100 flex-1">${esc(n.title)}</div>${n.pending ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">NEW - not saved yet</span>' : ''}<button type="button" data-act="edit" class="text-[11px] text-sky-300 hover:underline">Edit</button><button type="button" data-act="del" class="text-[11px] text-red-300 hover:underline">Delete</button></div><div class="flex flex-wrap gap-1.5 text-[10px]"><span class="px-1.5 py-0.5 rounded border border-emerald-600/50 text-emerald-300">${esc(typeOfSrc(n.srcId))}</span><span class="px-1.5 py-0.5 rounded border border-gray-600 text-gray-300">${esc(n.srcName.slice(0, 30))} ${esc(n.pages)}</span><span class="px-1.5 py-0.5 rounded border border-sky-500/30 text-sky-300">${esc(n.gs)} &gt; ${esc(n.subject)} &gt; ${esc(n.topic)}</span><span class="text-gray-500 self-center">${esc(when(n.ts))}</span></div>${noteBody(n)}</div>`;
-        const editForm = n => {
-            const opts = (arr, cur) => Array.from(new Set(arr.concat(cur ? [cur] : []))).map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('');
-            return `<div class="rounded-lg border border-sky-500/60 p-3 space-y-2" data-nid="${esc(n.id)}"><input data-f="title" class="w-full bg-black/30 border border-gray-600 rounded p-1.5 text-sm text-gray-100" value="${esc(n.title)}"><div class="flex flex-wrap gap-2 text-xs"><select data-f="gs" class="bg-black/30 border border-gray-600 rounded p-1">${opts(SRC_GS, n.gs)}</select><select data-f="sub" class="bg-black/30 border border-gray-600 rounded p-1 max-w-[16rem]"></select><select data-f="topic" class="bg-black/30 border border-gray-600 rounded p-1 max-w-[16rem]"></select></div><div class="text-[11px] text-gray-400">One point per line. "- " = main point, two spaces then "- " = sub-point. Put **double stars** around words to highlight them.</div><textarea data-f="outline" rows="12" class="w-full bg-black/30 border border-gray-600 rounded p-2 text-xs text-gray-100 font-mono">${esc(n.outline || n.facts.map(f => '- ' + f).join('\n'))}</textarea><div class="flex gap-2"><button type="button" data-act="saveedit" class="px-3 py-1 bg-emerald-600 text-white rounded text-xs font-bold">Done editing</button><button type="button" data-act="canceledit" class="px-3 py-1 bg-slate-600 text-white rounded text-xs font-bold">Cancel</button></div></div>`;
-        };
-        const all = () => pend.concat(notes);
-        pop({ title: np.length ? `Review ${np.length} new note${np.length > 1 ? 's' : ''}` : `Latest ${l.length} notes${ft === 'ALL' ? '' : ' (' + ft + ')'}`, type: 'ok', html: `<div class="text-xs text-gray-300 mb-2">${np.length ? 'New notes are not in your filters yet. Edit or delete what you do not want, then press <b>Save</b> at the bottom.' : 'Edit or delete any note here.'}</div><div id="rv-list" class="space-y-3 text-left" style="max-height:60vh;overflow:auto">${l.map(card).join('')}</div>${np.length ? `<div class="flex gap-2 pt-3"><button type="button" id="rv-save" class="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm font-bold"><i class="fa-solid fa-floppy-disk"></i> Save ${np.length} note${np.length > 1 ? 's' : ''} to my notes</button></div>` : ''}`,
-            onOpen: (box, close) => {
-                const reopen = () => { close(); render(); setTimeout(showLatest, 50); };
-                const sv = box.querySelector('#rv-save'); if (sv) sv.onclick = async () => { sv.disabled = true; sv.textContent = 'Saving...'; try { const j = await savePending(np.map(n => n.id)); close(); pop({ title: 'Saved', type: 'ok', html: `<div class="text-sm">${np.length} note${np.length > 1 ? 's are' : ' is'} now in your notes and filters${j ? ' (' + j + ' joined to older notes of the same issue)' : ''}.</div>` }); } catch (e) { pop({ title: 'Could not save', type: 'error', html: `<div>${esc(e.message)}</div>` }); } };
-                const wire = () => box.querySelectorAll('[data-nid]').forEach(el => {
-                    const id = el.dataset.nid, n = all().find(x => x.id === id); if (!n) return;
-                    const q = a => el.querySelector(`[data-act="${a}"]`);
-                    if (q('del')) q('del').onclick = () => { askConfirm('Delete this note?', `<div class="text-sm">${esc(n.title)}</div>`, 'Delete', async () => { try { if (n.pending) { await delOne('notes', id); pend = pend.filter(x => x.id !== id); } else { await releaseUpdates(n); await delOne('notes', id); notes = notes.filter(x => x.id !== id); } } catch (e) {} reopen(); }); };
-                    if (q('edit')) q('edit').onclick = () => {
-                        const tmp = document.createElement('div'); tmp.innerHTML = editForm(n); const f = tmp.firstChild; el.replaceWith(f);
-                        const gsS = f.querySelector('[data-f="gs"]'), subS = f.querySelector('[data-f="sub"]'), tpS = f.querySelector('[data-f="topic"]');
-                        const fillSub = (keep) => { const subs = (tx[gsS.value] || []).map(x => x.name); subS.innerHTML = Array.from(new Set(subs.concat(keep && n.gs === gsS.value ? [n.subject] : []))).map(x => `<option ${x === (keep ? n.subject : subs[0]) ? 'selected' : ''}>${esc(x)}</option>`).join(''); fillTp(keep); };
-                        const fillTp = (keep) => { const sb = (tx[gsS.value] || []).find(x => x.name === subS.value), tps = (sb ? sb.topics : []).concat([OTHER]); tpS.innerHTML = Array.from(new Set(tps.concat(keep && n.subject === subS.value ? [n.topic] : []))).map(x => `<option ${x === (keep && n.subject === subS.value ? n.topic : tps[0]) ? 'selected' : ''}>${esc(x)}</option>`).join(''); };
-                        gsS.onchange = () => fillSub(false); subS.onchange = () => fillTp(false); fillSub(true);
-                        f.querySelector('[data-act="canceledit"]').onclick = reopen;
-                        f.querySelector('[data-act="saveedit"]').onclick = async () => {
-                            const title = f.querySelector('[data-f="title"]').value.trim() || n.title;
-                            const outline = f.querySelector('[data-f="outline"]').value.split('\n').map(l2 => { const m = l2.match(/^(\s*)[-*•]\s+(.*)$/); return m && m[2].trim() ? ' '.repeat(Math.min(6, Math.floor(m[1].replace(/\t/g, '  ').length / 2) * 2)) + '- ' + m[2].trim() : ''; }).filter(Boolean).join('\n');
-                            n.title = title; n.outline = outline; n.facts = outline.split('\n').map(l2 => l2.replace(/^\s*- /, '').replace(/\*\*/g, '')); n.gs = gsS.value; n.subject = subS.value; n.topic = tpS.value;
-                            try { await putMany('notes', [{ ...n }]); } catch (e) { pop({ title: 'Could not save', type: 'error', html: `<div>${esc(e.message)}</div>` }); }
-                            reopen();
-                        };
-                    };
+        if (!root) return;
+        if (!loaded) { root.innerHTML = '<div class="text-xs text-gray-400 p-4">Loading Current Affairs...</div>'; return; }
+        const sel = 'bg-black/40 border border-gray-600 rounded-lg px-2 py-1.5 text-xs text-gray-100';
+        const so = srcOrder(), issues = Array.from(new Set(rows.map(r => r.issue).filter(Boolean)));
+        const subsPresent = Array.from(new Set(rows.map(r => r.subject)));
+        if (ui.subject !== 'ALL' && !subsPresent.includes(ui.subject)) ui.subject = 'ALL';
+        if (ui.source !== 'ALL' && !so.includes(ui.source)) ui.source = 'ALL';
+        const nq = norm(ui.q), list = rows.filter(r => (ui.subject === 'ALL' || r.subject === ui.subject) && (ui.source === 'ALL' || r.src === ui.source) && (ui.issue === 'ALL' || r.issue === ui.issue) && (!nq || norm(r.text).includes(nq)) && !(ui.hide && r.read));
+        let h = `<div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2"><div><div class="text-sm font-bold text-sky-300 flex items-center gap-2"><i class="fa-solid fa-newspaper"></i> Current Affairs <span class="text-[11px] font-normal text-gray-500">headings sorted by subject, topic and source</span></div>
+            <div class="text-[11px] text-gray-500">${rows.length} headings from ${so.length} source${so.length === 1 ? '' : 's'}. Upload a magazine / newspaper PDF, type its name, and the site picks out only the headings.</div></div>
+            <div class="flex flex-wrap gap-3 text-xs"><button type="button" data-cah="panel" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold"><i class="fa-solid fa-plus"></i> Add headings</button>
+            <button type="button" data-cah="tax" class="text-sky-300 hover:underline"><i class="fa-solid fa-list-ul"></i> Subjects &amp; topics</button>
+            <button type="button" data-cah="export" class="text-sky-300 hover:underline"><i class="fa-solid fa-download"></i> Export</button>
+            <button type="button" data-cah="import" class="text-sky-300 hover:underline"><i class="fa-solid fa-upload"></i> Import</button></div></div>`;
+        if (ui.panel || ui.run.on || !rows.length) {
+            h += `<div class="rounded-lg border border-sky-500/30 bg-sky-950/20 p-3 space-y-2 text-xs">
+              <div class="grid sm:grid-cols-2 gap-2">
+                <label class="space-y-1"><span class="text-gray-300 font-semibold">Source name *</span><input id="cah-src" list="cah-srclist" value="${esc(ui.srcName)}" placeholder="e.g. The Hindu, PIB, Vision IAS Monthly" class="${sel} w-full"><datalist id="cah-srclist">${so.map(s => `<option value="${esc(s)}">`).join('')}</datalist></label>
+                <label class="space-y-1"><span class="text-gray-300 font-semibold">Issue / date (optional)</span><input id="cah-issue" value="${esc(ui.issueLbl)}" placeholder="e.g. 22 Dec 2026 or December issue" class="${sel} w-full"></label></div>
+              <label class="block space-y-1"><span class="text-gray-300 font-semibold">PDF / image / text file (several allowed)</span><input id="cah-file" type="file" multiple accept=".pdf,image/*,.txt,.md" class="block w-full text-gray-300 file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-gray-700 file:text-gray-100"><span id="cah-fnames" class="text-[11px] text-emerald-300">${esc(ui.files.map(f => f.name).join(', '))}</span></label>
+              <label class="block space-y-1"><span class="text-gray-300 font-semibold">...or paste text</span><textarea id="cah-paste" rows="3" placeholder="Paste headings or a page of text" class="${sel} w-full">${esc(ui.pasted)}</textarea></label>
+              <div class="flex flex-wrap items-center gap-3">${ui.run.on ? '<button type="button" data-cah="stop" class="px-3 py-1.5 bg-red-600 text-white rounded-lg font-bold">Stop</button>' : '<button type="button" data-cah="run" class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold"><i class="fa-solid fa-wand-magic-sparkles"></i> Read &amp; sort</button>'}
+                <span id="cah-msg" class="text-gray-300">${esc(ui.run.msg)}</span></div>
+              <div class="text-[10px] text-gray-500">Only the headings are saved. Headers, footers, page numbers, ads and the coaching name are ignored. Same heading from the same source is never added twice.</div></div>`;
+        } else if (ui.run.msg) h += `<div id="cah-msg" class="text-xs text-emerald-300">${esc(ui.run.msg)}</div>`;
+        h += `<div class="flex flex-wrap items-center gap-2 text-xs text-gray-300">
+            <select id="cah-f-sub" class="${sel}"><option value="ALL">All subjects</option>${[...tax.map(s => s.name), OTHER].filter(s => subsPresent.includes(s)).concat(subsPresent.filter(s => s !== OTHER && !tax.some(t => t.name === s))).map(s => `<option value="${esc(s)}" ${ui.subject === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+            <select id="cah-f-src" class="${sel}"><option value="ALL">All sources</option>${so.map(s => `<option value="${esc(s)}" ${ui.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+            ${issues.length ? `<select id="cah-f-iss" class="${sel}"><option value="ALL">All issues / dates</option>${issues.map(s => `<option value="${esc(s)}" ${ui.issue === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>` : ''}
+            <input id="cah-q" value="${esc(ui.q)}" placeholder="Search headings (press Enter)" class="${sel} w-48">
+            <label class="flex items-center gap-1"><input type="checkbox" id="cah-hide" ${ui.hide ? 'checked' : ''}> hide read</label>
+            ${ui.source !== 'ALL' ? `<button type="button" data-cah="delsrc" class="text-red-400 hover:underline">Delete this source's headings</button>` : ''}
+            ${rows.some(r => r.subject === OTHER || r.topic === 'Other') ? `<button type="button" data-cah="resort-other" class="text-amber-300 hover:underline">Re-sort the "Other" ones</button>` : ''}
+            <button type="button" data-cah="copy-all" class="text-sky-300 hover:underline ml-auto"><i class="fa-regular fa-copy"></i> Copy ${ui.subject === 'ALL' ? 'everything' : 'this subject'}</button></div></div>`;
+        if (!rows.length) h += `<div class="text-xs text-gray-400 p-4 text-center">Nothing here yet. Add a magazine or newspaper PDF above.</div>`;
+        else if (!list.length) h += `<div class="text-xs text-gray-400 p-4 text-center">No headings match these filters.</div>`;
+        const subs = [...tax.map(s => s.name), ...Array.from(new Set(list.map(r => r.subject))).filter(s => !tax.some(t => t.name === s) && s !== OTHER), OTHER];
+        subs.forEach(s => {
+            const rs = list.filter(r => r.subject === s); if (!rs.length) return;
+            const tpo = (tax.find(t => t.name === s) || { topics: [] }).topics, tops = Array.from(new Set(rs.map(r => r.topic)));
+            tops.sort((a, b) => (tpo.indexOf(a) < 0 ? 999 : tpo.indexOf(a)) - (tpo.indexOf(b) < 0 ? 999 : tpo.indexOf(b)));
+            const open = ui.open['s|' + s] !== undefined ? ui.open['s|' + s] : (ui.subject !== 'ALL' || !!nq);
+            h += `<details data-open="s|${esc(s)}" class="bg-card rounded-xl border border-gray-700/60" ${open ? 'open' : ''}><summary class="cursor-pointer px-4 py-3 flex items-center justify-between gap-2"><span class="font-bold text-gray-100">${esc(s)} <span class="text-xs font-normal text-gray-500">(${rs.length})</span></span><button type="button" data-cah="copy" data-s="${esc(s)}" class="text-[11px] text-sky-300 hover:underline">Copy</button></summary><div class="px-4 pb-4 space-y-4">`;
+            tops.forEach(t => {
+                const ts = rs.filter(r => r.topic === t);
+                h += `<div class="border-l-2 border-sky-500/50 pl-3 space-y-2"><div class="flex items-center justify-between"><div class="text-sm font-bold text-sky-300">${esc(t)} <span class="text-[11px] font-normal text-gray-500">(${ts.length})</span></div><button type="button" data-cah="copy" data-s="${esc(s)}" data-t="${esc(t)}" class="text-[11px] text-gray-400 hover:text-sky-300">Copy</button></div>`;
+                so.forEach(sr => {
+                    const hs = ts.filter(r => r.src === sr); if (!hs.length) return; const iss = Array.from(new Set(hs.map(r => r.issue).filter(Boolean)));
+                    h += `<div><div class="text-xs font-bold text-amber-300">${esc(sr)}${iss.length ? ` <span class="font-normal text-gray-500">&middot; ${esc(iss.join(', '))}</span>` : ''}</div><ul class="mt-1 space-y-1">${hs.map(r => `<li class="flex items-start gap-2 text-[13px] ${r.read ? 'opacity-50' : 'text-gray-200'}"><button type="button" data-cah="read" data-id="${r.id}" title="Mark read / unread" class="mt-0.5 text-gray-500 hover:text-emerald-400"><i class="fa-${r.read ? 'solid fa-circle-check text-emerald-400' : 'regular fa-circle'}"></i></button><span class="flex-1 ${r.read ? 'line-through' : ''}">${esc(r.text)}</span><button type="button" data-cah="move" data-id="${r.id}" title="Move to another subject / topic" class="text-gray-500 hover:text-sky-300"><i class="fa-solid fa-arrows-up-down-left-right"></i></button><button type="button" data-cah="del" data-id="${r.id}" title="Delete" class="text-gray-500 hover:text-red-400"><i class="fa-solid fa-xmark"></i></button></li>`).join('')}</ul></div>`;
                 });
-                wire();
+                h += '</div>';
+            });
+            h += '</div></details>';
+        });
+        root.innerHTML = h;
+    }
+    const copy = t => { try { navigator.clipboard.writeText(t); pop({ title: 'Copied', type: 'ok', html: '<div>Copied to the clipboard.</div>' }); } catch (e) { pop({ title: 'Could not copy', type: 'warn', html: '<pre style="white-space:pre-wrap">' + esc(t.slice(0, 3000)) + '</pre>' }); } };
+    function movePopup(r) {
+        const so = Array.from(new Set([...tax.map(s => s.name), OTHER]));
+        pop({ title: 'Move heading', type: 'info', html: `<div class="text-xs text-gray-300 mb-2">${esc(r.text)}</div><div class="flex flex-wrap gap-2"><select id="cah-m-s" class="bg-black/40 border border-gray-600 rounded px-2 py-1 text-xs">${so.map(s => `<option ${s === r.subject ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select><select id="cah-m-t" class="bg-black/40 border border-gray-600 rounded px-2 py-1 text-xs"></select><button type="button" id="cah-m-ok" class="px-3 py-1 bg-sky-600 text-white rounded text-xs font-bold">Move</button></div>`,
+            onOpen: (box, close) => {
+                const S = box.querySelector('#cah-m-s'), T = box.querySelector('#cah-m-t');
+                const fill = () => { const t = ((tax.find(x => x.name === S.value) || { topics: [] }).topics).concat(['Other']); T.innerHTML = t.map(x => `<option ${x === r.topic && S.value === r.subject ? 'selected' : ''}>${esc(x)}</option>`).join(''); };
+                S.onchange = fill; fill();
+                box.querySelector('#cah-m-ok').onclick = async () => { r.subject = S.value; r.topic = S.value === OTHER ? 'Other' : T.value; if (db) await dbPut([r]); close(); render(); };
             } });
     }
-    function askConfirm(title, html, label, fn) {
-        pop({ title, type: 'warn', html: html + `<div class="flex gap-2"><button type="button" id="ca-yes" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold">${esc(label)}</button><button type="button" id="ca-no" class="px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-bold">Cancel</button></div>`, onOpen: (box, close) => { box.querySelector('#ca-no').onclick = close; box.querySelector('#ca-yes').onclick = () => { close(); fn(); }; } });
+    function taxPopup() {
+        pop({ title: 'Subjects & topics', type: 'info', html: `<div class="text-xs text-gray-300 mb-2">One subject per line: <b>Subject: topic 1, topic 2, topic 3</b>. The AI puts every heading under one of these. Change it any time.</div><textarea id="cah-tax" rows="12" class="w-full bg-black/40 border border-gray-600 rounded p-2 text-xs text-gray-100">${esc(taxText())}</textarea><div class="flex flex-wrap gap-2 mt-2"><button type="button" id="cah-tax-save" class="px-3 py-1.5 bg-sky-600 text-white rounded text-xs font-bold">Save</button><button type="button" id="cah-tax-rs" class="px-3 py-1.5 bg-amber-600 text-white rounded text-xs font-bold">Save &amp; re-sort all headings</button></div>`,
+            onOpen: (box, close) => {
+                box.querySelector('#cah-tax-save').onclick = () => { saveTax(box.querySelector('#cah-tax').value); rows.forEach(r => { if (r.subject !== OTHER) { const f = fit(r.subject, r.topic); if (f.s === OTHER) { r.subject = OTHER; r.topic = 'Other'; } else { r.subject = f.s; r.topic = f.t; } } }); if (db) dbPut(rows); close(); render(); };
+                box.querySelector('#cah-tax-rs').onclick = () => { saveTax(box.querySelector('#cah-tax').value); close(); resort(rows.map(r => r.id), 'all headings'); };
+            } });
     }
-    async function autoLoop() {
-        if (sst.autoRun) return; sst.autoRun = true; const skip = new Set(); let madeAny = false, limit = '', skipped = 0, waitK = 0;
-        render();
-        try {
-            while (sst.auto) {
-                while (sst.busy && sst.auto) await new Promise(r => setTimeout(r, 700));   // a manual run / file reading is going on: wait for it
-                if (!sst.auto) break;
-                const byAge = srcs.slice().sort((a, b) => a.ts - b.ts);
-                let next = byAge.find(x => !skip.has(x.id) && srcLeft(x) > 0), redo = false;
-                if (!next && sst.redoOld) { next = byAge.find(x => !skip.has(x.id) && srcLeft(x) === 0 && needsUpgrade(x)); redo = !!next; }
-                if (!next) break;
-                const before = next.done.length; sst.autoMsg = `Working on: ${next.name}`; render();
-                await makeNotes(next.id, { redo });
-                if (!sst.auto) break;
-                const progressed = redo ? (srcLeft(next) === 0 || next.done.length > (before >= next.chunks.length ? 0 : before)) : next.done.length > before;
-                if (redo && srcLeft(next) === 0) skip.add(next.id);
-                if (progressed) { madeAny = true; waitK = 0; }
-                else if (/429|quota|resting|rate limit|limit reached|busy|503/i.test(String(sst.lastErr || ''))) {
-                    // the AI is out of quota for now: rest, then try the unfinished parts again (nothing is lost)
-                    const secs = Math.min(600, 60 * Math.pow(2, waitK)); waitK++;
-                    for (let t = secs; t > 0 && sst.auto; t--) { if (t % 5 === 0 || t === secs) { sst.autoMsg = `AI quota is full - resting, then retrying the unfinished parts in ${t >= 60 ? Math.ceil(t / 60) + ' min' : t + ' s'}...`; render(); } await new Promise(r => setTimeout(r, 1000)); }
-                    skip.clear(); continue;
-                }
-                else { skip.add(next.id); skipped++; }
-            }
-        } finally { sst.autoRun = false; }
-        if (limit) { sst.auto = false; sst.autoMsg = 'Stopped: the AI limit is reached. Switch it ON again later; nothing is lost.'; }
-        else if (sst.auto) sst.autoMsg = skipped ? `${skipped} source(s) could not be read (see the message above). The rest are done.` : (madeAny ? 'All sources are read and have notes. New files you add will be done automatically.' : 'Nothing left to do. New files you add will be done automatically.');
-        else sst.autoMsg = 'Switched OFF.';
-        render();
+    async function onClick(e) {
+        const b = e.target.closest('[data-cah]'); if (!b) return; const a = b.dataset.cah, id = b.dataset.id;
+        if (a === 'panel') { ui.panel = !ui.panel; render(); }
+        else if (a === 'run') { runAdd(); }
+        else if (a === 'stop') { ui.run.stop = true; setMsg('Stopping after this part...'); }
+        else if (a === 'tax') taxPopup();
+        else if (a === 'read') { const r = rows.find(x => x.id === id); if (r) { r.read = !r.read; if (db) await dbPut([r]); render(); } }
+        else if (a === 'del') { rows = rows.filter(x => x.id !== id); if (db) await dbDel([id]); render(); }
+        else if (a === 'move') { const r = rows.find(x => x.id === id); if (r) movePopup(r); }
+        else if (a === 'copy') { e.preventDefault(); e.stopPropagation(); copy(copyText(b.dataset.s, b.dataset.t)); }
+        else if (a === 'copy-all') copy(copyText(ui.subject === 'ALL' ? '' : ui.subject, ''));
+        else if (a === 'resort-other') resort(rows.filter(r => r.subject === OTHER || r.topic === 'Other').map(r => r.id), 'the "Other" headings');
+        else if (a === 'delsrc') { if (confirm('Delete every heading of "' + ui.source + '"?')) { const ids = rows.filter(r => r.src === ui.source).map(r => r.id); rows = rows.filter(r => r.src !== ui.source); if (db) await dbDel(ids); ui.source = 'ALL'; render(); } }
+        else if (a === 'export') { const blob = new Blob([JSON.stringify({ v: 1, tax: taxText(), rows }, null, 1)], { type: 'application/json' }), u = URL.createObjectURL(blob), l = document.createElement('a'); l.href = u; l.download = 'current-affairs-headings.json'; l.click(); setTimeout(() => URL.revokeObjectURL(u), 3000); }
+        else if (a === 'import') { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json'; inp.onchange = async () => { try { const d = JSON.parse(await fileTxt(inp.files[0])); const arr = Array.isArray(d) ? d : d.rows; if (!Array.isArray(arr)) throw new Error('not a headings backup'); if (d.tax && !localStorage.getItem(TAX_KEY)) saveTax(d.tax); const have = new Set(rows.map(r => r.id)), add = arr.filter(r => r && r.id && r.text && !have.has(r.id)); if (db) await dbPut(add); rows = rows.concat(add); pop({ title: 'Imported', type: 'ok', html: `<div>${add.length} headings added.</div>` }); render(); } catch (err) { pop({ title: 'Could not import', type: 'error', html: '<div>' + esc(err.message) + '</div>' }); } }; inp.click(); }
     }
-    const kickAuto = () => { if (sst.auto && !sst.autoRun) autoLoop(); };
-    function toggleAuto() {
-        sst.auto = !sst.auto;
-        if (sst.auto) { sst.autoMsg = ''; if (!srcs.length) { sst.autoMsg = 'ON - add a file and its notes will be made automatically.'; render(); return; } autoLoop(); }
-        else { sst.stop = true; sst.autoMsg = sst.busy ? 'Switching OFF after the parts being read now...' : 'Switched OFF.'; render(); }
+    function onChange(e) {
+        const t = e.target;
+        if (t.id === 'cah-f-sub') { ui.subject = t.value; render(); } else if (t.id === 'cah-f-src') { ui.source = t.value; render(); } else if (t.id === 'cah-f-iss') { ui.issue = t.value; render(); }
+        else if (t.id === 'cah-q') { ui.q = t.value; render(); } else if (t.id === 'cah-hide') { ui.hide = t.checked; render(); }
+        else if (t.id === 'cah-file') { ui.files = Array.from(t.files || []); const n = root.querySelector('#cah-fnames'); if (n) n.textContent = ui.files.map(f => f.name).join(', '); }
+        else if (t.id === 'cah-src') ui.srcName = t.value; else if (t.id === 'cah-issue') ui.issueLbl = t.value; else if (t.id === 'cah-paste') ui.pasted = t.value;
     }
-    function autoBar() {
-        const left = srcs.filter(x => srcLeft(x) > 0).length, up = srcs.filter(x => srcLeft(x) === 0 && needsUpgrade(x)).length, on = sst.auto, working = on && sst.autoRun;
-        let h = `<button type="button" data-ca="autonotes" class="px-3 py-1.5 rounded-lg font-bold text-xs border ${on ? 'bg-emerald-600 text-white border-emerald-400' : 'border-gray-500 text-gray-200 hover:bg-white/5'}" title="ON: notes are made for every uploaded source, one after another, and for files you add later. OFF: stops."><i class="fa-solid ${working ? 'fa-spinner fa-spin' : 'fa-power-off'}"></i> ${on ? (working ? 'Making notes for ALL sources: ON' : 'Notes for ALL sources: ON') : 'Make notes for ALL sources: OFF'}</button>`;
-        h += `<span class="text-[11px] text-gray-400">${left ? left + ' source' + (left > 1 ? 's' : '') + ' not fully read' : (srcs.length ? 'every source is fully read' : '')}</span>`;
-        if (up) h += `<label class="flex items-center gap-1 text-[11px] text-amber-300 cursor-pointer" title="These sources were read before the new point-wise note format existed. Their notes are made again, part by part, and replace the old ones."><input type="checkbox" id="ca-redo-old" ${sst.redoOld ? 'checked' : ''}> Remake all old-format notes in the new point-wise format (${up} source${up > 1 ? 's' : ''})</label>`;
-        if (sst.autoMsg) h += `<span class="text-[11px] text-violet-300">${esc(sst.autoMsg)}</span>`;
-        if (pend.length) h += `<button type="button" data-ca="latestnotes" class="px-3 py-1.5 rounded-lg bg-amber-500 text-black font-bold text-xs"><i class="fa-solid fa-clipboard-check"></i> Review &amp; save ${pend.length} new note${pend.length > 1 ? 's' : ''}</button>`;
-        return h;
-    }
-    // stage 2: arrange the notes of one topic by the dimensions UPSC has asked (PYQ themes) + new angles
-    function pyqContext(gs, sub, topic) {
-        let dims = []; try { const D = (JSON.parse(localStorage.getItem('mains_dims_v1')) || {})[gs + '|' + sub + '|' + topic]; if (D && D.items) dims = D.items.map(i => i.dimension + (i.ids.length > 1 ? ' (asked ' + i.ids.length + ' times)' : '')); } catch (e) {}
-        const M = window.mainsApi ? window.mainsApi.all() : [];
-        if (gs === 'ESSAY') { const E = M.filter(q => q.paper === 'ESSAY' && q.tag && norm(q.tag.subject) === norm(topic)).sort((a, b) => b.year - a.year); return { dims: Array.from(new Set(E.map(q => q.tag.dimension).filter(Boolean))).slice(0, 12), stems: E.slice(0, 10).map(q => `${q.year}: ${String(q.question).replace(/\s+/g, ' ').slice(0, 220)}`) }; }
-        const stems = M.filter(q => q.paper === gs && q.tag && q.tag.subject === sub && norm(q.tag.topic) === norm(topic)).sort((a, b) => b.year - a.year).slice(0, 10).map(q => `${q.year}: ${String(q.question).replace(/\s+/g, ' ').slice(0, 220)}`);
-        return { dims, stems };
-    }
-    function refBlockFor(gs, sub, topic, body) {
-        const T = toks(topic + ' ' + body.map(n => n.title).join(' ')), ids = new Set(body.map(n => n.id));
-        const r = notes.map(n => { const src = srcs.find(x => x.id === n.srcId) || (n.srcRef ? { ref: true } : null); if (!src || !src.ref || ids.has(n.id) || n.gs !== gs || n.subject !== sub) return null; const W = toks(n.title + ' ' + n.facts.join(' ')); let c = 0; T.forEach(w => { if (W.has(w)) c++; }); return { n, c: c + (n.topic === topic ? 2 : 0) }; }).filter(x => x && x.c >= 2).sort((a, b) => b.c - a.c).slice(0, 8).map(x => x.n);
-        return r.length ? 'REFERENCE DATA (from the aspirant\'s trusted reference sources such as surveys and reports): you MAY add these figures to the relevant sections as value addition, citing each as [Ref: source name, pages]; do not change numbers; use only what fits:\n' + r.map(n => `- ${n.title} (${n.srcName} ${n.pages}): ${n.facts.slice(0, 5).join(' ')}`).join('\n').slice(0, 4000) : '';
-    }
-    async function organise(gs, sub, topic) {
-        const list = notes.filter(n => n.gs === gs && n.subject === sub && n.topic === topic && (sst.fType === 'ALL' || typeOfSrc(n.srcId) === sst.fType)); if (!list.length || sst.orgBusy) return;
-        const k = nbKey(gs, sub, topic, sst.fType); sst.orgBusy = k; render();
-        const ctx = pyqContext(gs, sub, topic), body = list.slice(0, 40);
-        const prompt = `You are a senior UPSC mentor. Topic: ${gs} > ${sub} > ${topic}.
-Below are NOTES the aspirant made from their own sources (numbered). Turn them into ONE well-structured, point-wise set of revision notes for this topic.
-${ctx.dims.length ? 'Dimensions UPSC has already asked in past Mains papers on this topic: ' + ctx.dims.join(' | ') : 'No past-question dimensions are saved for this topic. That is fine - the topic only needs to connect to the UPSC syllabus.'}
-${ctx.stems.length ? 'Recent past questions on this topic (to see how UPSC frames it and links it to the static part):\n' + ctx.stems.join('\n') : ''}
-How to arrange:
-- Make 5 to 11 headed sections. The FIRST section must be headed "In simple words" (kind general): 5 to 8 plain-English sentences that explain what this topic or issue is, the background, how it works and why it matters, so that a normal reader with no prior knowledge understands it. Explain technical terms in brackets. The only content allowed from outside the notes is a short, standard definition of a basic term. Where a past dimension fits the notes, use it as the heading and set "kind":"pyq". Where the notes support an angle UPSC has not asked, set "kind":"new" and say in "answerUse" how UPSC could frame it by linking it to the static part. For everything else use natural structural headings such as Background / Key facts and data / Constitutional and legal provisions / Institutions and schemes / Issues and challenges / Government measures / Way forward / Value addition with "kind":"general". If any note has crisp MCQ-type facts, add one section "For Prelims" with "kind":"prelims".
-- Under each heading write clear point-wise bullets as complete sentences (each at most 40 words), explaining each fact enough to be understood on its own. Put the most exam-important facts first. Merge duplicates from different notes. Keep numbers, years and names exactly as in the notes.
-- Use ONLY facts from the notes - add nothing from outside - and include only information that matters for UPSC. Cite the note numbers each point comes from.
-- "staticLink": the static syllabus concept to connect to (can be empty for pure fact sections). "answerUse": one line on how to use the points in an answer (can be empty).
-NOTES:
-${body.map((n, i) => `[${i + 1}] ${n.title} (${typeOfSrc(n.srcId)}: ${n.srcName} ${n.pages}): ${n.explain ? n.explain + ' ' : ''}${n.facts.join(' ')} ${n.valueAddition.length ? 'Value addition: ' + n.valueAddition.join('; ') : ''} ${n.prelimsFacts.length ? 'Prelims: ' + n.prelimsFacts.join('; ') : ''}${(n.updates || []).length ? ' LATER UPDATES (newer sources): ' + n.updates.slice().sort((x, y) => noteWhen(x) - noteWhen(y)).map(u => '(' + whenLabel(u) + ', ' + u.srcName + ') ' + (u.facts || []).join(' ')).join(' | ') : ''}`).join('\n')}
-${refBlockFor(gs, sub, topic, body)}
-Return ONLY a JSON array: [{"dimension":"heading","kind":"pyq|new|general|prelims","points":[{"text":"","n":[1]}],"staticLink":"","answerUse":""}]`;
-        try {
-            const arr = await mArr(prompt);
-            const items = arr.filter(a => a && a.dimension && Array.isArray(a.points)).slice(0, 14).map(a => ({ dimension: String(a.dimension).trim(), kind: ['pyq', 'new', 'prelims'].includes(a.kind) ? a.kind : (a.isNew === true ? 'new' : 'general'), isNew: a.kind === 'new' || a.isNew === true, points: a.points.map(p => ({ text: String((p && (p.text || p.point)) || (typeof p === 'string' ? p : '')).trim(), n: (Array.isArray(p && p.n) ? p.n : []).map(Number).filter(v => v >= 1 && v <= body.length) })).filter(p => p.text).slice(0, 10), staticLink: String(a.staticLink || '').trim(), answerUse: String(a.answerUse || '').trim() })).filter(a => a.points.length);
-            if (!items.length) throw new Error('The AI returned nothing usable. Try again.');
-            const rec = { key: k, items, srcNotes: body.map(n => ({ t: n.title, s: n.srcName, p: n.pages })), n: list.length, ts: Date.now() }; await putMany('meta', [rec]); meta[k] = rec;
-        } catch (e) { pop({ title: 'Could not arrange the notes', type: 'error', html: `<div>${esc(String(e.message || e).slice(0, 300))}</div>` }); }
-        sst.orgBusy = ''; render();
-    }
-    const bl = (l, cls) => l && l.length ? `<ul class="list-disc pl-5 space-y-0.5 text-sm ${cls || 'text-gray-200'}">${l.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
-    function sourcesView() {
-        const ft = sst.fType, tys = allTypes(), inType = id => ft === 'ALL' || typeOfSrc(id) === ft;
-        const fl = notes.filter(n => (ui.gs === 'ALL' || n.gs === ui.gs) && inType(n.srcId) && (ui.subject === 'ALL' || n.subject === ui.subject) && (ui.topic === 'ALL' || n.topic === ui.topic) && (!ui.q || norm(n.title + ' ' + n.facts.join(' ')).includes(norm(ui.q))));
-        const chipBtn = (v, label, n) => `<button type="button" data-ca="ftype" data-v="${esc(v)}" class="px-2.5 py-1 rounded-lg border ${ft === v ? 'bg-emerald-600 text-white border-emerald-400' : 'border-gray-600 text-gray-300'}">${esc(label)} (${n})</button>`;
-        const ids = new Set(srcs.map(x => x.id).concat(notes.map(n => n.srcId)));
-        let h = `<div class="flex flex-wrap items-center gap-1.5 text-[11px]"><span class="text-gray-400 mr-1">Show material:</span>${chipBtn('ALL', 'All', ids.size)}${tys.map(t => chipBtn(t, t, [...ids].filter(i => typeOfSrc(i) === t).length)).join('')}${[...ids].some(i => typeOfSrc(i) === 'Untyped') ? chipBtn('Untyped', 'Untyped', [...ids].filter(i => typeOfSrc(i) === 'Untyped').length) : ''}</div><div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-3 text-xs text-gray-300">
-            <div class="flex flex-wrap items-center gap-3"><div class="text-sm font-bold text-emerald-300"><i class="fa-solid fa-book-open-reader"></i> My Sources - your own magazines, PIB, newspapers</div>${autoBar()}</div>
-            <div class="text-gray-400">Add PDFs (or paste text). The AI reads only what is inside them and makes topic-wise notes: facts, the static link, value addition, Prelims facts and a likely question. Then it can arrange a topic's notes into structured, point-wise revision notes - using the dimensions UPSC has asked in past Mains papers where they fit, and new angles or plain syllabus-linked headings where they don't. Nothing outside your sources is added.</div>
-            <div class="flex flex-wrap items-center gap-2"><span class="text-gray-400">Material type for what you add:</span><select id="ca-stype" class="${sel}">${tys.map(t => `<option value="${esc(t)}" ${sst.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select><button type="button" data-ca="addtype" class="text-sky-300 hover:underline"><i class="fa-solid fa-plus"></i> New type</button></div>
-            <div class="flex flex-wrap items-center gap-3"><button type="button" data-ca="addfiles" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold" ${sst.busy ? 'disabled style="opacity:.5"' : ''}><i class="fa-solid fa-file-arrow-up"></i> Add PDF / text files</button><input type="file" id="ca-src-file" accept=".pdf,.txt,.md,application/pdf,text/plain" multiple class="hidden"><span class="text-violet-300">${esc(sst.msg)}</span>${sst.busy && srcs.length ? '<button type="button" data-ca="srcstop" class="px-3 py-1.5 bg-red-600 text-white rounded-lg font-bold">Stop</button>' : ''}</div>
-            <details><summary class="cursor-pointer text-sky-300">Or paste text</summary><div class="space-y-2 mt-2"><input id="ca-paste-name" value="${esc(sst.pasteName)}" placeholder="Name (e.g. The Hindu editorial 12 Nov)" class="${sel} w-72"><textarea id="ca-paste" rows="5" placeholder="Paste article / magazine text here..." class="w-full bg-black/40 border border-gray-600 rounded-lg p-2 text-xs text-gray-200">${esc(sst.paste)}</textarea><button type="button" data-ca="addpaste" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg font-bold">Add pasted text as a source</button></div></details>`;
-        if (srcs.length) h += `<div class="space-y-1.5 pt-1">${srcs.filter(x => inType(x.id)).sort((a, b) => b.ts - a.ts).map(s => { const left = s.chunks.length - s.done.length; return `<div class="flex flex-wrap items-center gap-2 bg-black/20 rounded-lg px-3 py-2"><i class="fa-regular ${s.kind === 'pdf' ? 'fa-file-pdf' : 'fa-file-lines'} text-gray-400"></i><span class="text-gray-100 font-semibold">${esc(s.name)}</span><select data-sid="${esc(s.id)}" class="${sel}" title="Material type">${(s.type ? tys : ['Untyped'].concat(tys)).map(t => `<option value="${esc(t)}" ${(s.type || 'Untyped') === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select><label class="flex items-center gap-1 text-[11px] text-amber-300 cursor-pointer" title="Its facts and data can be quoted inside issues and structured notes"><input type="checkbox" data-ref="${esc(s.id)}" ${s.ref ? 'checked' : ''}> Quotable reference</label><span class="text-gray-500">${s.pages} pages${s.scanned ? ' (' + s.scanned + ' scanned, skipped)' : ''} &middot; ${s.notes || 0} notes &middot; ${left ? left + ' of ' + s.chunks.length + ' parts left' : 'all parts read'}</span><span class="ml-auto flex gap-3"><button type="button" data-ca="makenotes" data-id="${esc(s.id)}" class="text-emerald-300 hover:underline" ${sst.busy ? 'disabled style="opacity:.5"' : ''}>${left === s.chunks.length ? 'Make notes' : left ? 'Continue' : 'Make again'}</button><button type="button" data-ca="delsrc" data-id="${esc(s.id)}" class="text-red-300 hover:underline">Delete</button></span></div>`; }).join('')}</div>`;
-        h += '</div>';
-        h += `<div class="flex flex-wrap items-center gap-3 text-xs text-gray-400"><span><b class="text-gray-200">${fl.length}</b> ${ft === 'ALL' ? '' : esc(ft) + ' '}notes in ${esc(ui.gs)}${ui.subject !== 'ALL' ? ' &gt; ' + esc(ui.subject) : ''}${ui.topic !== 'ALL' ? ' &gt; ' + esc(ui.topic) : ''} (use the filters above)</span><button type="button" data-ca="latestnotes" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-bold text-xs"><i class="fa-solid fa-clock-rotate-left"></i> Review / latest notes</button><button type="button" data-ca="dlnotes" class="text-sky-300 hover:underline"><i class="fa-solid fa-download"></i> Download these notes (.md)</button><button type="button" data-ca="mergenotes" class="text-amber-300 hover:underline" title="Notes about the same issue from different sources or parts are joined into one"><i class="fa-solid fa-code-merge"></i> Join same-issue notes</button></div>`;
-        if (!fl.length) return h + '<div class="bg-card p-6 rounded-xl border border-gray-700/60 text-xs text-gray-400 text-center">No notes here yet. Add a source and press <b>Make notes</b>, or change the filters.</div>';
-        const groups = {}; fl.forEach(n => { const k = n.gs + '||' + n.subject + '||' + n.topic; (groups[k] = groups[k] || []).push(n); });
-        Object.keys(groups).sort().forEach(k => {
-            const [gg, sub, tp] = k.split('||'), list = groups[k], nb = meta[nbKey(gg, sub, tp, ft)], busy = sst.orgBusy === nbKey(gg, sub, tp, ft);
-            h += `<div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-3"><div class="flex flex-wrap items-center gap-3"><div class="text-sm font-bold text-sky-300">${ui.gs === 'ALL' ? '<span class="text-[11px] px-1.5 py-0.5 rounded border border-gray-600 text-gray-300 mr-1">' + esc(gg) + '</span>' : ''}${gg === 'ESSAY' ? esc(tp) : esc(sub) + ' <span class="text-gray-500">&gt;</span> ' + esc(tp)}</div><span class="text-[11px] text-gray-500">${list.length} note${list.length > 1 ? 's' : ''}</span><button type="button" data-ca="organise" data-g="${esc(gg)}" data-s="${esc(sub)}" data-t="${esc(tp)}" class="ml-auto px-3 py-1.5 bg-violet-700 hover:bg-violet-600 text-white rounded-lg text-xs font-bold" ${sst.orgBusy ? 'disabled style="opacity:.5"' : ''}><i class="fa-solid fa-layer-group"></i> ${nb ? 'Rearrange' : 'Arrange'} into structured notes (AI)</button>${busy ? '<span class="text-violet-300 text-xs">Working...</span>' : ''}</div>`;
-            if (nb) h += `<div class="rounded-lg border border-violet-500/40 bg-violet-900/10 p-3 space-y-2"><div class="text-xs font-bold uppercase tracking-wide text-violet-300 font-sans">Structured notes (from your sources)${nb.n !== list.length ? ' <span class="text-amber-300 normal-case">- notes changed since, rearrange</span>' : ''}</div>${nb.items.map(it => `<div class="space-y-1"><div class="flex flex-wrap items-center gap-2"><b class="text-gray-100 text-sm">${esc(it.dimension)}</b>${it.kind === 'new' || it.isNew ? '<span class="px-1.5 py-0.5 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-[10px]">New angle - not asked yet</span>' : it.kind === 'pyq' ? '<span class="px-1.5 py-0.5 rounded border border-violet-500/40 bg-violet-500/10 text-violet-300 text-[10px]">Asked in PYQ</span>' : it.kind === 'prelims' ? '<span class="px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-300 text-[10px]">Prelims</span>' : ''}</div><ul class="list-disc pl-5 space-y-0.5 text-sm text-gray-200">${it.points.map(p => `<li>${esc(p.text)}${p.n.length ? ` <span class="text-[10px] text-gray-500">[${p.n.map(n => (nb.srcNotes[n - 1] || {}).s ? esc((nb.srcNotes[n - 1].s).slice(0, 24)) + ' ' + esc(nb.srcNotes[n - 1].p) : n).join('; ')}]</span>` : ''}</li>`).join('')}</ul>${it.staticLink ? `<div class="text-xs text-sky-300">Static link: ${esc(it.staticLink)}</div>` : ''}${it.answerUse ? `<div class="text-xs text-violet-200">Use: ${esc(it.answerUse)}</div>` : ''}</div>`).join('')}</div>`;
-            h += list.map(n => `<div class="border border-gray-700/60 rounded-lg p-3 space-y-1.5"><div class="flex flex-wrap items-start gap-2"><b class="text-gray-100 text-sm flex-1">${esc(n.title)}</b><span class="text-[10px] px-1.5 py-0.5 rounded border border-emerald-600/50 text-emerald-300">${esc(typeOfSrc(n.srcId))}</span><span class="text-[10px] px-1.5 py-0.5 rounded border border-gray-600 text-gray-400">${esc(n.srcName.slice(0, 30))} ${esc(n.pages)}</span><button type="button" data-ca="delnote" data-id="${esc(n.id)}" class="text-[11px] text-red-300 hover:underline">Delete</button></div>${noteBody(n)}${n.staticLink ? `<div class="text-xs text-sky-300">Static link: ${esc(n.staticLink)}</div>` : ''}${n.valueAddition.length ? `<div class="text-xs text-emerald-300">Value addition:</div>${bl(n.valueAddition, 'text-emerald-100')}` : ''}${n.prelimsFacts.length ? `<div class="text-xs text-amber-300">For Prelims:</div>${bl(n.prelimsFacts, 'text-amber-100')}` : ''}${n.likelyQuestion ? `<div class="text-xs text-violet-200">Likely question: ${esc(n.likelyQuestion)}</div>` : ''}${updatesHtml(n)}</div>`).join('') + '</div>';
-        });
-        return h;
-    }
-    function downloadSourceNotes() {
-        const fl = notes.filter(n => (ui.gs === 'ALL' || n.gs === ui.gs) && (sst.fType === 'ALL' || typeOfSrc(n.srcId) === sst.fType) && (ui.subject === 'ALL' || n.subject === ui.subject) && (ui.topic === 'ALL' || n.topic === ui.topic));
-        if (!fl.length) return;
-        let t = `# My notes - ${GS_NAME[ui.gs]}${sst.fType === 'ALL' ? '' : ' - ' + sst.fType}\n`; const groups = {};
-        fl.forEach(n => { const k = n.gs + '||' + n.subject + '||' + n.topic; (groups[k] = groups[k] || []).push(n); });
-        Object.keys(groups).sort().forEach(k => {
-            const [gg, sub, tp] = k.split('||'); t += `\n# ${gg} > ${sub} > ${tp}\n`;
-            const nb = meta[nbKey(gg, sub, tp, sst.fType)];
-            if (nb) { t += '\n## Structured notes\n'; nb.items.forEach(it => { t += `\n### ${it.dimension}${it.kind === 'new' || it.isNew ? ' (NEW angle)' : it.kind === 'pyq' ? ' (asked in PYQ)' : ''}\n` + it.points.map(p => '- ' + p.text).join('\n') + '\n' + (it.staticLink ? `Static link: ${it.staticLink}\n` : '') + (it.answerUse ? `Use: ${it.answerUse}\n` : ''); }); t += '\n## Source notes\n'; }
-            groups[k].forEach(n => { t += `\n### ${n.title} (${n.srcName}, ${n.pages})\n` + (n.outline ? n.outline : n.facts.map(f => '- ' + f).join('\n')) + '\n' + (n.staticLink ? `Static link: ${n.staticLink}\n` : '') + (n.valueAddition.length ? 'Value addition: ' + n.valueAddition.join('; ') + '\n' : '') + (n.prelimsFacts.length ? 'Prelims: ' + n.prelimsFacts.join('; ') + '\n' : '') + (n.likelyQuestion ? `Likely question: ${n.likelyQuestion}\n` : '') + ((n.updates || []).length ? '\n#### Recent updates\n' + n.updates.slice().sort((x, y) => noteWhen(y) - noteWhen(x)).map(u => `- ${whenLabel(u)} (${u.srcName}, ${u.pages}): ${u.title}\n` + (u.facts || []).map(f => '  - ' + f).join('\n')).join('\n') + '\n' : ''); });
-        });
-        const blob = new Blob([t], { type: 'text/markdown' }), l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = `My_Source_Notes_${ui.gs}${sst.fType === 'ALL' ? '' : '_' + sst.fType.replace(/\W+/g, '')}_${new Date().toISOString().slice(0, 10)}.md`; document.body.appendChild(l); l.click(); l.remove();
-    }
-    // ---------- the same issue from several sources / parts: ONE note, the later versions are shown below it as "Recent updates" ----------
-    const MRX = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
-    const miOf = w => ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(String(w).slice(0, 3));
-    function srcDate(name, ts) {   // a date written in the source's name (12 Nov 2026, 2026-11-12, 12-11-2026, Nov 2026); null when there is none
-        const t = String(name || '').toLowerCase(), y0 = new Date(ts || Date.now()).getFullYear(); let m;
-        if ((m = t.match(/(?:^|\D)(20\d\d)[-_.\/](\d{1,2})[-_.\/](\d{1,2})(?!\d)/))) return Date.UTC(+m[1], +m[2] - 1, +m[3]);
-        if ((m = t.match(/(?:^|\D)(\d{1,2})[-_.\/](\d{1,2})[-_.\/](20\d\d)(?!\d)/))) return Date.UTC(+m[3], +m[2] - 1, +m[1]);
-        if ((m = t.match(new RegExp('(?:^|[^a-z0-9])(\\d{1,2})(?:st|nd|rd|th)?[\\s_.-]*' + MRX + '(?![a-z])[\\s_,.-]*(20\\d\\d)?')))) return Date.UTC(m[3] ? +m[3] : y0, miOf(m[2]), +m[1]);
-        if ((m = t.match(new RegExp('(?:^|[^a-z])' + MRX + '(?![a-z])\\.?[\\s_.-]*(\\d{1,2})(?:st|nd|rd|th)?(?!\\d)(?:[\\s_,.-]*(20\\d\\d))?')))) return Date.UTC(m[3] ? +m[3] : y0, miOf(m[1]), +m[2]);
-        if ((m = t.match(new RegExp('(?:^|[^a-z])' + MRX + '(?![a-z])[\\s_,.-]*(20\\d\\d)(?!\\d)')))) return Date.UTC(+m[2], miOf(m[1]), 1);
-        return null;
-    }
-    const noteWhen = x => srcDate(x.srcName, x.ts) || x.ts || 0;
-    const whenLabel = x => { const d = srcDate(x.srcName, x.ts); return d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : 'added ' + new Date(x.ts || Date.now()).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }); };
-    const isRefNote = n => { const sr = srcs.find(x => x.id === n.srcId); return !!((sr && sr.ref) || (!sr && n.srcRef)); };
-    function sameNote(a, b, strict) {
-        if (!a || !b || a.id === b.id || a.gs !== b.gs || a.subject !== b.subject) return false;
-        if (a.gs === 'ESSAY' && a.topic !== b.topic) return false;
-        if (a.srcId === b.srcId && a.pages === b.pages) return false;   // two notes made from the same part are different issues on purpose
-        if (isRefNote(a) || isRefNote(b)) return false;   // reference data (surveys, reports) is quotable data, not an issue
-        if (sameIssue(a.title, b.title)) return true;
-        const A = toks(a.title), B = toks(b.title); let c = 0; A.forEach(w => { if (B.has(w)) c++; });
-        if (c < 2) return false;
-        const FA = toks((a.facts || []).join(' ')), FB = toks((b.facts || []).join(' ')); let d = 0; FA.forEach(w => { if (FB.has(w)) d++; });
-        return d / Math.max(1, FA.size + FB.size - d) >= (strict ? 0.4 : 0.3);
-    }
-    const asUpdate = n => ({ id: n.id, srcId: n.srcId, srcName: n.srcName, pages: n.pages, topic: n.topic, title: n.title, outline: n.outline || '', facts: n.facts || [], staticLink: n.staticLink || '', valueAddition: n.valueAddition || [], prelimsFacts: n.prelimsFacts || [], likelyQuestion: n.likelyQuestion || '', ts: n.ts || Date.now() });
-    const asNote = (u, m) => ({ id: u.id, srcId: u.srcId, srcName: u.srcName, pages: u.pages, gs: m.gs, subject: m.subject, topic: u.topic || m.topic, title: u.title, explain: u.explain || '', facts: u.facts || [], staticLink: u.staticLink || '', valueAddition: u.valueAddition || [], prelimsFacts: u.prelimsFacts || [], likelyQuestion: u.likelyQuestion || '', ts: u.ts || Date.now() });
-    const saveNotes = list => putMany('notes', list.map(n => ({ ...n })));
-    const cntSrc = id => pend.filter(n => n.srcId === id).length + notes.reduce((a, n) => a + (n.srcId === id ? 1 : 0) + (n.updates || []).filter(u => u.srcId === id).length, 0);
-    async function fold(a, b) {   // join two notes of one issue: the older stays, the other becomes an update below it (nothing of its text is lost)
-        const [main, other] = noteWhen(a) <= noteWhen(b) ? [a, b] : [b, a], seen = new Set([main.id]);
-        main.updates = (main.updates || []).concat([asUpdate(other)], other.updates || []).filter(u => !seen.has(u.id) && seen.add(u.id));
-        await saveNotes([main]); await delOne('notes', other.id); notes = notes.filter(n => n.id !== other.id);
-        return main;
-    }
-    async function autoMerge(ids) {   // right after notes are made: join each new note to an older note of the same issue (other source or other part)
-        let joined = 0;
-        for (const id of ids) { const a = notes.find(x => x.id === id); if (!a) continue; const b = notes.find(x => x.id !== a.id && sameNote(a, x, true)); if (b) { await fold(a, b); joined++; } }
-        return joined;
-    }
-    async function releaseUpdates(o) {   // a note is going away: its updates become normal notes again
-        const ups = o.updates || []; if (!ups.length) return;
-        const back = ups.map(u => asNote(u, o)); await saveNotes(back); back.forEach(r => { if (!notes.some(n => n.id === r.id)) notes.push(r); }); o.updates = [];
-    }
-    async function purgeUpdates(pred) {
-        const ch = []; notes.forEach(n => { if (n.updates && n.updates.some(pred)) { n.updates = n.updates.filter(u => !pred(u)); ch.push(n); } });
-        if (ch.length) await saveNotes(ch);
-    }
-    async function unmerge(nid, uid) {
-        const m = notes.find(n => n.id === nid), u = m && (m.updates || []).find(x => x.id === uid); if (!u) return;
-        m.updates = m.updates.filter(x => x.id !== uid); const back = asNote(u, m); await saveNotes([m, back]); if (!notes.some(n => n.id === back.id)) notes.push(back);
-    }
-    function updatesHtml(n) {
-        const ups = n.updates || []; if (!ups.length) return '';
-        const seen = (n.facts || []).slice(), vseen = (n.valueAddition || []).slice(), dup = (list, f) => list.some(x => norm(x) === norm(f) || sameIssue(x, f));
-        const rows = ups.slice().sort((a, b) => noteWhen(a) - noteWhen(b)).map(u => { const nf = (u.facts || []).filter(f => !dup(seen, f)), nv = (u.valueAddition || []).filter(f => !dup(vseen, f)); seen.push(...(u.facts || [])); vseen.push(...(u.valueAddition || [])); return { u, nf, nv }; }).reverse();
-        const body = rows.map(({ u, nf, nv }) => `<div class="border-l-2 border-amber-500/60 pl-3 space-y-1"><div class="flex flex-wrap items-center gap-2 text-[11px] text-amber-300 font-sans"><span>${esc(whenLabel(u))}</span><span class="text-gray-400">${esc(typeOfSrc(u.srcId))}: ${esc(String(u.srcName || '').slice(0, 34))} ${esc(u.pages || '')}</span><button type="button" data-ca="unmerge" data-id="${esc(n.id)}" data-u="${esc(u.id)}" class="ml-auto text-[10px] text-gray-400 hover:text-red-300 hover:underline" title="Make this a separate note again">Separate</button></div>${norm(u.title) !== norm(n.title) ? `<div class="text-xs font-semibold text-gray-200">${esc(u.title)}</div>` : ''}${nf.length ? bl(nf) : '<div class="text-xs text-gray-500">No new facts here: it repeats what is above.</div>'}${nv.length ? `<div class="text-xs text-emerald-300">Value addition:</div>${bl(nv, 'text-emerald-100')}` : ''}</div>`).join('');
-        return `<div class="rounded-lg border border-amber-500/40 bg-amber-900/10 p-3 space-y-2"><div class="text-xs font-bold uppercase tracking-wide text-amber-300 font-sans"><i class="fa-solid fa-clock-rotate-left"></i> Recent updates (${ups.length}) <span class="normal-case font-normal text-gray-400">- the same issue from other sources / parts, newest first</span></div>${body}</div>`;
-    }
-    function noteClusters() {
-        const pool = notes.filter(n => (ui.gs === 'ALL' || n.gs === ui.gs) && (ui.subject === 'ALL' || n.subject === ui.subject) && (sst.fType === 'ALL' || typeOfSrc(n.srcId) === sst.fType)), by = {};
-        pool.forEach(n => { (by[n.gs + '||' + n.subject] = by[n.gs + '||' + n.subject] || []).push(n); });
-        const out = [];
-        Object.values(by).forEach(list => {
-            const par = list.map((_, i) => i), find = i => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; };
-            for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (sameNote(list[i], list[j], false)) par[find(j)] = find(i);
-            const g = {}; list.forEach((n, i) => { (g[find(i)] = g[find(i)] || []).push(n); });
-            Object.values(g).filter(c => c.length > 1).forEach(c => out.push(c.sort((a, b) => noteWhen(a) - noteWhen(b))));
-        });
-        return out;
-    }
-    function mergeNotesDialog() {
-        const cl = noteClusters();
-        if (!cl.length) { pop({ title: 'Nothing to join', type: 'info', html: '<div>No notes about the same issue were found for the current filters.</div>' }); return; }
-        const show = cl.slice(0, 60);
-        pop({ title: `Join ${cl.length} group(s) of same-issue notes?`, type: 'warn', html: `<div class="text-xs text-gray-400">The oldest note of each group stays. The others move below it as "Recent updates"; their text is kept, and "Separate" on any update undoes it. Untick a group that is NOT the same issue.</div><div class="space-y-2 max-h-[50vh] overflow-y-auto pr-1">${show.map((c, i) => `<label class="flex gap-2 items-start text-xs border border-gray-700/60 rounded-lg p-2"><input type="checkbox" data-ci="${i}" checked class="mt-0.5"><span><b class="text-gray-100">${esc(c[0].title)}</b> <span class="text-gray-500">${esc(c[0].srcName.slice(0, 24))} ${esc(c[0].pages)}</span>${c.slice(1).map(o => `<div class="text-gray-300">+ ${esc(o.title)} <span class="text-gray-500">${esc(o.srcName.slice(0, 24))} ${esc(o.pages)}</span></div>`).join('')}</span></label>`).join('')}${cl.length > show.length ? `<div class="text-xs text-gray-500">Showing the first ${show.length} groups; press the button again afterwards for the rest.</div>` : ''}</div><div class="flex gap-2"><button type="button" id="ca-yes" class="px-3 py-1.5 bg-amber-600 text-white rounded-lg text-xs font-bold">Join selected</button><button type="button" id="ca-no" class="px-3 py-1.5 bg-slate-600 text-white rounded-lg text-xs font-bold">Cancel</button></div>`,
-            onOpen: (box, close) => { box.querySelector('#ca-no').onclick = close; box.querySelector('#ca-yes').onclick = async () => {
-                const pick = [...box.querySelectorAll('input[data-ci]:checked')].map(x => Number(x.dataset.ci)); close(); let joined = 0;
-                try { for (const i of pick) { let main = show[i][0]; for (const o of show[i].slice(1)) { if (!notes.some(n => n.id === o.id) || !notes.some(n => n.id === main.id)) continue; main = await fold(main, o); joined++; } } }
-                catch (err) { pop({ title: 'Could not join', type: 'error', html: `<div>${esc(err.message)}</div>` }); }
-                sst.msg = `${joined} note(s) joined to an older note of the same issue.`; render();
-            }; } });
-    }
-    // ---------- your source notes shown inside the Issues view ----------
-    const nbMatch = n => (ui.gs === 'ALL' || n.gs === ui.gs) && (ui.subject === 'ALL' || n.subject === ui.subject) && (ui.topic === 'ALL' || n.topic === ui.topic) && (!ui.q || norm(n.title + ' ' + n.facts.join(' ')).includes(norm(ui.q)));
-    function outlineHtml(o) {
-        const hi = t => esc(t).replace(/\*\*(.+?)\*\*/g, '<mark class="bg-yellow-300/25 text-yellow-100 px-0.5 rounded">$1</mark>');
-        const L = String(o || '').split('\n').map(l => ({ d: Math.floor(l.match(/^ */)[0].length / 2), t: l.replace(/^\s*- /, '').replace(/^(?!\*\*)([^:*]{2,40}):\s/, '**$1:** ') })).filter(x => x.t);
-        let h = '', depth = -1;
-        L.forEach(x => {
-            const d = Math.min(x.d, depth + 1);
-            if (d > depth) { h += '<ul class="list-disc pl-5 space-y-1 ' + (depth < 0 ? '' : 'mt-1') + '">'; depth = d; }
-            else { h += '</li>'; while (depth > d) { h += '</ul></li>'; depth--; } }
-            h += '<li>' + hi(x.t);
-        });
-        h += '</li>'; while (depth > 0) { h += '</ul></li>'; depth--; } h += '</ul>';
-        return '<div class="text-sm text-gray-100 leading-relaxed">' + h + '</div>';
-    }
-    const noteBody = n => n.outline ? outlineHtml(n.outline) : bl(n.facts);
-    function noteSnippet(n) { const t = n.facts.join(' '); return t.length > 170 ? t.slice(0, 170).replace(/\s+\S*$/, '') + '...' : t; }
-    function noteBtn(n) {
-        return `<button type="button" data-ca="opennote" data-id="${esc(n.id)}" class="w-full text-left bg-card p-3 rounded-xl border border-emerald-600/30 hover:border-emerald-400/70 transition space-y-1 ${ui.selNote === n.id ? 'ca-sel' : ''}"><div class="flex flex-wrap items-start gap-2"><span class="text-sm font-semibold text-gray-100 flex-1">${esc(n.title)}</span><span class="text-[10px] px-1.5 py-0.5 rounded border border-emerald-600/50 text-emerald-300">${esc(typeOfSrc(n.srcId))}</span></div><div class="text-xs text-gray-400">${esc(noteSnippet(n))}</div><div class="flex flex-wrap gap-1.5 text-[10px]"><span class="px-1.5 py-0.5 rounded border border-sky-500/30 bg-sky-500/10 text-sky-300">${esc(n.topic)}</span>${(n.updates || []).length ? '<span class="px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-300">+' + n.updates.length + ' update' + (n.updates.length > 1 ? 's' : '') + '</span>' : ''}<span class="text-gray-500 self-center">${esc(n.srcName.slice(0, 26))} ${esc(n.pages)}</span></div></button>`;
-    }
-    function noteDetail(n) {
-        const sr = srcs.find(x => x.id === n.srcId);
-        return `<div class="bg-card p-4 rounded-xl border border-emerald-600/40 space-y-4"><div class="flex items-start justify-between gap-3"><div class="space-y-1"><div class="flex flex-wrap gap-1.5 text-[11px] font-sans"><span class="px-2 py-0.5 rounded border border-gray-600 text-gray-300">${esc(n.gs)}</span><span class="px-2 py-0.5 rounded border border-gray-600 text-gray-300">${esc(n.subject)}</span><span class="px-2 py-0.5 rounded border border-sky-500/30 bg-sky-500/10 text-sky-300">${esc(n.topic)}</span><span class="px-2 py-0.5 rounded border border-emerald-600/50 text-emerald-300">${esc(typeOfSrc(n.srcId))}${sr && sr.ref ? ' - quotable reference' : ''}</span></div><div class="text-base font-bold text-gray-100">${esc(n.title)}</div><div class="text-[11px] text-gray-500">From ${esc(n.srcName)}, ${esc(n.pages)}</div></div><button type="button" data-ca="close" class="ca-close text-gray-400 hover:text-white px-2" title="Close"><i class="fa-solid fa-xmark"></i></button></div>
-            <div class="rounded-lg border border-gray-700 p-3">${noteBody(n)}</div>
-            ${n.staticLink ? `<div class="text-sm text-sky-300"><b class="text-xs uppercase font-sans">Static link:</b> ${esc(n.staticLink)}</div>` : ''}
-            ${n.valueAddition.length ? `<div class="rounded-lg border border-emerald-500/40 bg-emerald-900/10 p-3 space-y-1"><div class="text-xs font-bold uppercase tracking-wide text-emerald-300 font-sans"><i class="fa-solid fa-gem"></i> Value addition</div>${bl(n.valueAddition, 'text-emerald-100')}</div>` : ''}
-            ${n.prelimsFacts.length ? `<div class="rounded-lg border border-amber-500/40 bg-amber-900/10 p-3 space-y-1"><div class="text-xs font-bold uppercase tracking-wide text-amber-300 font-sans">For Prelims</div>${bl(n.prelimsFacts, 'text-amber-100')}</div>` : ''}
-            ${n.likelyQuestion ? `<div class="rounded-lg border border-violet-500/40 bg-violet-900/10 p-3 text-sm text-violet-100"><b class="text-violet-300 text-xs uppercase tracking-wide font-sans">Likely question:</b> ${esc(n.likelyQuestion)}</div>` : ''}${updatesHtml(n)}</div>`;
-    }
-    function noteCard(n, compact) {
-        return `<details class="bg-card rounded-xl border border-emerald-600/30 p-3"><summary class="cursor-pointer flex flex-wrap items-center gap-2"><span class="text-sm font-semibold text-gray-100 flex-1">${esc(n.title)}</span><span class="text-[10px] px-1.5 py-0.5 rounded border border-emerald-600/50 text-emerald-300">${esc(typeOfSrc(n.srcId))}</span>${compact ? '' : `<span class="text-[10px] px-1.5 py-0.5 rounded border border-sky-500/30 text-sky-300">${esc(n.topic)}</span>`}<span class="text-[10px] text-gray-500">${esc(n.srcName.slice(0, 26))} ${esc(n.pages)}</span></summary>
-            <div class="mt-2 space-y-1.5">${noteBody(n)}${n.staticLink ? `<div class="text-xs text-sky-300">Static link: ${esc(n.staticLink)}</div>` : ''}${n.valueAddition.length ? `<div class="text-xs text-emerald-300">Value addition:</div>${bl(n.valueAddition, 'text-emerald-100')}` : ''}${n.prelimsFacts.length ? `<div class="text-xs text-amber-300">For Prelims:</div>${bl(n.prelimsFacts, 'text-amber-100')}` : ''}${n.likelyQuestion ? `<div class="text-xs text-violet-200">Likely question: ${esc(n.likelyQuestion)}</div>` : ''}${updatesHtml(n)}</div></details>`;
-    }
-    function notePanel() {
-        const l = notes.filter(nbMatch).filter(n => ui.kind !== 'P' || n.prelimsFacts.length);
-        if (!l.length) return notes.length ? `<div class="text-[11px] text-gray-500 px-1">No notes from your sources for this filter. <button type="button" data-ca="mode" data-m="sources" class="text-emerald-300 hover:underline">Open My Sources</button></div>` : '';
-        const open = ui.notesOpen !== false, shown = l.slice(0, 40);
-        return `<div class="rounded-xl border border-emerald-600/30 bg-emerald-900/5 p-3 space-y-2"><div class="flex flex-wrap items-center gap-3"><div class="text-xs font-bold uppercase tracking-wide text-emerald-300 font-sans"><i class="fa-solid fa-book-open-reader"></i> From your sources (${l.length})</div><button type="button" data-ca="togglenotes" class="text-[11px] text-sky-300 hover:underline">${open ? 'Hide' : 'Show'}</button><button type="button" data-ca="mode" data-m="sources" class="ml-auto text-[11px] text-emerald-300 hover:underline">Open My Sources</button></div>${open ? shown.map(n => noteBtn(n)).join('') + (l.length > shown.length ? `<div class="text-[11px] text-gray-500">Showing 40 of ${l.length}. Narrow the filters or open My Sources.</div>` : '') : ''}</div>`;
-    }
-    function refPanel(it) {
-        const r = refNotes(it, 6);
-        return r.length ? `<div class="rounded-lg border border-amber-500/40 bg-amber-900/10 p-3 space-y-2"><div class="text-xs font-bold uppercase tracking-wide text-amber-300 font-sans"><i class="fa-solid fa-quote-left"></i> Quotable data from your reference sources (${r.length})</div>${r.map(n => noteCard(n, true)).join('')}</div>` : '';
-    }
-    function relatedNotes(it) {
-        const l = notes.filter(n => n.gs === it.gs && n.subject === it.subject && (n.topic === it.topic || sameIssue(n.title, it.title) || (toks(n.title + ' ' + it.title).size && [...toks(n.title)].filter(w => toks(it.title + ' ' + it.summary).has(w)).length >= 2)));
-        return l.length ? `<div class="rounded-lg border border-emerald-600/30 bg-emerald-900/5 p-3 space-y-2"><div class="text-xs font-bold uppercase tracking-wide text-emerald-300 font-sans"><i class="fa-solid fa-book-open-reader"></i> Related notes from your sources (${l.length})</div>${l.slice(0, 6).map(n => noteCard(n, true)).join('')}</div>` : '';
-    }
-    window.caRender = render;
-    load();
+    window.caRender = function () {
+        const el = document.getElementById('ca-root'); if (!el) return;
+        if (root !== el) { root = el; el.onclick = onClick; el.onchange = onChange; el.oninput = e => { const t = e.target; if (t.id === 'cah-src') ui.srcName = t.value; else if (t.id === 'cah-issue') ui.issueLbl = t.value; else if (t.id === 'cah-paste') ui.pasted = t.value; }; el.onkeydown = e => { if (e.key === 'Enter' && e.target.id === 'cah-q') { ui.q = e.target.value; render(); } };
+            el.addEventListener('toggle', e => { const d = e.target; if (d && d.dataset && d.dataset.open) ui.open[d.dataset.open.replace(/&amp;/g, '&')] = d.open; }, true); }
+        if (!loaded) { render(); load(); } else render();
+    };
 })();
 </script>
 
