@@ -8554,9 +8554,19 @@ function mergeCaHeadingsPerSource(existingItems, newItems) {
         if (!loaded) { render(); load(); } else render();
     };
 })();
-    // ===== 1-CLICK CA HEADINGS JSON IMPORTER (PER-SOURCE DEDUPE) =====
+    // ===== 1-CLICK CA HEADINGS JSON IMPORTER (DIRECTLY INTO IndexedDB cah_v1) =====
 (function () {
-    const CA_KEY = 'upsc_ca_headings_v1'; // Agar aapke CA data ka localStorage key alag hai, toh yahan uska naam change kar dena
+    const normKey = x => String(x || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9\u0900-\u097f]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const makeHash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
+
+    function openCaDb() {
+        return new Promise((res, rej) => {
+            const r = indexedDB.open('cah_v1', 1);
+            r.onupgradeneeded = () => { if (!r.result.objectStoreNames.contains('h')) r.result.createObjectStore('h', { keyPath: 'id' }); };
+            r.onsuccess = () => res(r.result);
+            r.onerror = () => rej(r.error);
+        });
+    }
 
     function injectCaJsonBtn() {
         const caRoot = document.getElementById('ca-root');
@@ -8578,40 +8588,69 @@ function mergeCaHeadingsPerSource(existingItems, newItems) {
                 type: 'info',
                 html: `
                     <div class="text-xs text-gray-300">Yahan Gemini se mila hua JSON array paste karein:</div>
-                    <textarea id="ca-json-ta" rows="10" placeholder='[{"source":"...","subject":"...","theme":"...","heading":"..."}]'
+                    <textarea id="ca-json-ta" rows="10" placeholder='[{"s":"Polity","t":"Judiciary","u":"","h":"...","src":"Nuance Brief","issue":"June 2026"}]'
                         style="width:100%;background:#000;color:#e5e7eb;border:1px solid #4b5563;border-radius:8px;padding:10px;font-family:monospace;font-size:12px;"></textarea>
                     <button type="button" id="ca-json-save"
                         class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold">
                         Import &amp; Save
                     </button>`,
                 onOpen: (body, close) => {
-                    body.querySelector('#ca-json-save').onclick = () => {
+                    body.querySelector('#ca-json-save').onclick = async () => {
                         try {
                             const raw = body.querySelector('#ca-json-ta').value
                                 .replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
-                            const newItems = JSON.parse(raw);
-                            if (!Array.isArray(newItems)) throw new Error('JSON ek array [...] hona chahiye.');
+                            const arr = JSON.parse(raw);
+                            if (!Array.isArray(arr)) throw new Error('JSON ek array [...] hona chahiye.');
 
-                            const existing = JSON.parse(localStorage.getItem(CA_KEY) || '[]');
-                            const merged = typeof mergeCaHeadingsPerSource === 'function'
-                                ? mergeCaHeadingsPerSource(existing, newItems)
-                                : [...existing, ...newItems];
+                            const idb = await openCaDb();
+                            const existing = await new Promise((res, rej) => {
+                                const q = idb.transaction('h').objectStore('h').getAll();
+                                q.onsuccess = () => res(q.result || []);
+                                q.onerror = () => rej(q.error);
+                            });
+                            const have = new Set(existing.map(r => r.id));
+                            const toAdd = [];
+                            let dups = 0;
 
-                            localStorage.setItem(CA_KEY, JSON.stringify(merged));
-                            const addedCount = merged.length - existing.length;
+                            arr.forEach((it, idx) => {
+                                const text = String(it.h || it.heading || it.text || '').replace(/\s+/g, ' ').trim();
+                                const src = String(it.src || it.source || 'Nuance Brief').trim();
+                                const issue = String(it.issue || '').trim();
+                                if (text.length < 5) return;
+                                const id = makeHash(normKey(src) + '|' + normKey(text));
+                                if (have.has(id)) { dups++; return; }
+                                have.add(id);
+                                toAdd.push({
+                                    id,
+                                    src,
+                                    issue,
+                                    subject: String(it.s || it.subject || 'Other / not matched').trim(),
+                                    topic: String(it.t || it.topic || 'Other').trim(),
+                                    sub: String(it.u || it.sub || '').trim(),
+                                    text,
+                                    ts: Date.now() + idx,
+                                    read: false
+                                });
+                            });
+
+                            if (toAdd.length) {
+                                await new Promise((res, rej) => {
+                                    const tx = idb.transaction('h', 'readwrite');
+                                    const st = tx.objectStore('h');
+                                    toAdd.forEach(x => st.put(x));
+                                    tx.oncomplete = res;
+                                    tx.onerror = () => rej(tx.error);
+                                });
+                            }
                             close();
-                            if (window.caRender) window.caRender();
                             showPopup({
                                 title: 'Import Complete',
                                 type: 'ok',
-                                html: `<div><b>${addedCount}</b> nayi headings add hui hain (duplicate same-source headings skip ho gayi).</div>`
+                                html: `<div><b>${toAdd.length}</b> nayi headings save ho gayi${dups ? ` (${dups} duplicate skip hui)` : ''}. Page refresh ho raha hai...</div>`
                             });
+                            setTimeout(() => location.reload(), 900);
                         } catch (err) {
-                            showPopup({
-                                title: 'Invalid JSON',
-                                type: 'error',
-                                html: `<div>${err.message}</div>`
-                            });
+                            showPopup({ title: 'Invalid JSON', type: 'error', html: `<div>${err.message}</div>` });
                         }
                     };
                 }
