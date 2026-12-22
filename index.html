@@ -1209,7 +1209,8 @@
         function csatFull(q) { return (q.passage ? 'PASSAGE / DATA (shared by a set of questions):\n' + q.passage + '\n\n' : '') + 'QUESTION: ' + q.question; }
         function csatSubjectFix(sub, hasPassage) {
             const t = String(sub || '').toLowerCase();
-            if (CSAT_SUBJECTS_LIST.includes(sub)) return sub;
+            if (hasPassage && /logic|reason|analytic|numer|quant|math|infer|assum|crux|tone/.test(t) && !/data|decision/.test(t)) return 'CSAT Reading Comprehension';   // any passage-based question is Reading Comprehension, however its wording sounds
+            if (CSAT_SUBJECTS_LIST.includes(sub)) return (hasPassage && /Logical|Analytical|Numeracy/.test(sub)) ? 'CSAT Reading Comprehension' : sub;
             if (/english/.test(t)) return 'CSAT English Comprehension';
             if (/comprehension|passage|reading/.test(t)) return 'CSAT Reading Comprehension';
             if (/data/.test(t)) return 'CSAT Data Interpretation';
@@ -2169,7 +2170,7 @@ if (k.startsWith('AIza') || k.startsWith('AQ.')) return { label: 'Gemini', cls: 
             btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Processing AI Analysis...';
 
             let parsedQuestions = [];
-            window.lastImportReport = { failed: [], ignored: [], noKey: [], source: rawText || '' };
+            window.lastImportReport = { failed: [], ignored: [], noKey: [], source: rawText || '', csatSkipped: [] };
 
             if (apiKey) {
                 // Call Gemini Vision API
@@ -2657,6 +2658,7 @@ CRITICAL RULES:
 - IGNORE running headers/footers, page numbers, coaching/institute names, website URLs, phone numbers, watermarks and logos.
 - Do NOT skip ANY question. Extract EVERY numbered question. Copy the printed question number into "qNum" (integer).
 - YEAR: some documents group questions by exam year (headings like "CSAT 2019", "UPSC Prelims 2019 Paper II", "2019"). Put that year in "year" (integer) for every question under it; use the most recent year heading, also looking in the CONTEXT FROM PREVIOUS PAGE block. If the document shows no year, use null. Question numbers may restart in every year.
+- SUBJECT RULE: every question that is based on a passage is "CSAT Reading Comprehension", even if its wording sounds like logic ("most logical and rational inference", "assumption", "crux", "tone", "main idea"). Use the reasoning / numeracy / data subjects only for questions with NO passage.
 - PASSAGE SETS: when several questions share a passage ("Read the following passage and answer the N items that follow"), copy the COMPLETE passage text into "passage" of EVERY question of that set (identical text each time). Keep "question" to the question itself only. If the passage started on an earlier page (see the CONTEXT FROM PREVIOUS PAGE block), include that part too.
 - DATA SETS: for a table / bar chart / pie chart / caselet, write all its values as plain text rows inside "passage" (e.g. "Year | Sales | Profit"), same for every question of the set. If a chart image cannot be read exactly, write what is readable and add "[chart partly unreadable]".
 - Questions with no shared text (numeracy, reasoning, single statements): "passage":"" and keep every statement / condition / conclusion verbatim inside "question".
@@ -2822,7 +2824,7 @@ ${extraContent}`;
                     const rowYear = (itemYr >= 1990 && itemYr <= 2035) ? itemYr : (parseInt(year, 10) || year);   // year-wise compilations carry their own year per question
                     const seenKey = isCsatImp ? rowYear + '_' + qNum : qNum;
                     if (seen.has(seenKey)) continue;
-                    if (isCsatImp && !csatKeep(csatSubjectFix(item.subject, !!String(item.passage || '').trim()))) continue;
+                    if (isCsatImp && !csatKeep(csatSubjectFix(item.subject, !!String(item.passage || '').trim()))) { (lastImportReport.csatSkipped = lastImportReport.csatSkipped || []).push({ n: qNum, y: rowYear, sub: csatSubjectFix(item.subject, !!String(item.passage || '').trim()) }); continue; }
 
                     if (Object.keys(keyMap).length >= 40 && !(qNum in keyMap)) {
                         ignoredItems.push(qNum >= 1000 ? '?' : qNum);
@@ -2968,7 +2970,7 @@ ${extraContent}`;
                 const noPassage = list.filter(q => /Comprehension/.test(q.subject) && !String(q.passage || '').trim()).map(q => `${q.year} Q${parseInt(String(q.id).split('_').pop(), 10)}`);
                 const sets = {}; list.forEach(q => { if (q.passage) { const k = q.year + '|' + q.passage.trim(); sets[k] = (sets[k] || 0) + 1; } });
                 const perYear = {}; list.forEach(q => { perYear[q.year] = (perYear[q.year] || 0) + 1; });
-                return { missing: [], unnumbered: [], found: new Set(), expectedCount: list.length, hasReference: false, fromSource: 0, minFound: 0, maxFound: 0, startsLate: false, csat: true, noPassage, nSets: Object.keys(sets).length, perYear };
+                return { missing: [], unnumbered: [], found: new Set(), expectedCount: list.length, hasReference: false, fromSource: 0, minFound: 0, maxFound: 0, startsLate: false, csat: true, noPassage, skippedN: ((window.lastImportReport && lastImportReport.csatSkipped) || []).length, nSets: Object.keys(sets).length, perYear };
             }
             const found = new Set(); const unnumbered = [];
             list.forEach((q, i) => {
@@ -3007,8 +3009,8 @@ ${extraContent}`;
             const btn = document.getElementById('btn-check-missed'), lab = document.getElementById('btn-check-missed-label');
             if (!btn || !lab) return;
             const info = computeMissedInfo(list);
-            const bad = info.missing.length + info.unnumbered.length + (info.noPassage ? info.noPassage.length : 0);
-            if (bad > 0) { lab.textContent = info.csat ? `Check passages (${info.noPassage.length})` : `Check Missed Questions (${info.missing.length || info.unnumbered.length})`; btn.className = btn.className.replace(/bg-(slate|emerald|red)-\d+/g, 'bg-red-600').replace(/hover:bg-(slate|emerald|red)-\d+/g, 'hover:bg-red-500'); }
+            const bad = info.missing.length + info.unnumbered.length + (info.noPassage ? info.noPassage.length : 0) + (info.skippedN || 0);
+            if (bad > 0) { lab.textContent = info.csat ? `Check import (${info.noPassage.length + (info.skippedN || 0)})` : `Check Missed Questions (${info.missing.length || info.unnumbered.length})`; btn.className = btn.className.replace(/bg-(slate|emerald|red)-\d+/g, 'bg-red-600').replace(/hover:bg-(slate|emerald|red)-\d+/g, 'hover:bg-red-500'); }
             else { lab.textContent = 'Check Missed Questions'; btn.className = btn.className.replace(/bg-(slate|emerald|red)-\d+/g, 'bg-slate-600').replace(/hover:bg-(slate|emerald|red)-\d+/g, 'hover:bg-slate-500'); }
         }
         function _findSourceSnippet(n) {
@@ -3030,8 +3032,15 @@ ${extraContent}`;
             let type = 'ok', title = 'All questions uploaded';
             if (info.csat) {
                 const yrs = Object.keys(info.perYear).sort((a, b) => b - a).map(y => `${y}: <b>${info.perYear[y]}</b>`).join(' &nbsp;|&nbsp; ');
-                const warn = info.noPassage.length > 0;
-                showPopup({ title: warn ? 'Some passages are missing' : 'Reading Comprehension check', type: warn ? 'warn' : 'ok', html: `<div class="rounded-lg border border-gray-700 bg-black/30 p-2 text-xs">Parsed: <b>${list.length}</b> questions in <b>${info.nSets}</b> passage set(s).<br>Per year: ${yrs}</div>` + (warn ? `<div class="text-amber-300 text-xs">These comprehension questions have <b>no passage</b> (the passage probably started on an earlier page): ${_escH(info.noPassage.slice(0, 60).join(', '))}. Paste the passage into the box of the first question of that set, or upload those pages again.</div>` : `<div>Every comprehension question has its passage.</div>`) + `<div class="text-xs text-gray-400">Question numbers are not checked for gaps here, because you are importing only some question types or several years at once.</div>` });
+                const skipped = (rep.csatSkipped || []);
+                const yearsInList = Object.keys(info.perYear);
+                let notSeen = [];
+                if (yearsInList.length === 1) {
+                    const got = new Set(list.map(q => parseInt(String(q.id).split('_').pop(), 10))), sk = new Set(skipped.map(x => x.n));
+                    notSeen = detectNumbersFromSource((rep.source || ''), got).filter(n => !got.has(n) && !sk.has(n));
+                }
+                const warn = info.noPassage.length > 0 || skipped.length > 0 || notSeen.length > 0;
+                showPopup({ title: warn ? 'Check these before saving' : 'Reading Comprehension check', type: warn ? 'warn' : 'ok', html: (skipped.length ? `<div class="text-amber-300 text-xs">The "Import only" filter <b>skipped ${skipped.length}</b> question(s) because the AI tagged them as another type: ${_escH(skipped.map(x => 'Q' + x.n + ' (' + x.sub.replace('CSAT ', '') + ')').join(', '))}. If these are reading-comprehension questions, set <b>Import only = All types</b> and import again.</div>` : '') + (notSeen.length ? `<div class="text-amber-300 text-xs">Question numbers found in your PDF text but <b>not returned by the AI</b>: ${_escH(notSeen.map(n => 'Q' + n).join(', '))}. Import again (the AI may have cut its answer); same questions are not duplicated.</div>` : '') + `<div class="rounded-lg border border-gray-700 bg-black/30 p-2 text-xs">Parsed: <b>${list.length}</b> questions in <b>${info.nSets}</b> passage set(s).<br>Per year: ${yrs}</div>` + (info.noPassage.length ? `<div class="text-amber-300 text-xs">These comprehension questions have <b>no passage</b> (the passage probably started on an earlier page): ${_escH(info.noPassage.slice(0, 60).join(', '))}. Paste the passage into the box of the first question of that set, or upload those pages again.</div>` : `<div>Every comprehension question has its passage.</div>`) + `<div class="text-xs text-gray-400">Question numbers are not checked for gaps here, because you are importing only some question types or several years at once.</div>` });
                 return;
             }
             if (list.length) {
