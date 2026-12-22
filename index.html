@@ -7883,7 +7883,12 @@ Return ONLY a JSON array with ONE object:
     const norm = x => String(x || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9\u0900-\u097f]+/g, ' ').replace(/\s+/g, ' ').trim();
     const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
     const pop = o => (window.showPopup || (() => {}))(o);
-    const OTHER = 'Other / not matched', TAX_KEY = 'cah_tax_v2';
+    const OTHER = 'Other / not matched', TAX_KEY = 'cah_tax_v2', SRC_KEY = 'cah_sources_v1';
+    const DEFAULT_SRCS = ['Nuance Brief', 'Mine', 'Saarthi', 'CAVA', 'Satvik Bhan', 'Daily News'];
+    let srcSaved = DEFAULT_SRCS.slice();
+    const loadSrcs = () => { try { const a = JSON.parse(localStorage.getItem(SRC_KEY) || 'null'); if (Array.isArray(a) && a.length) srcSaved = a.map(String).filter(Boolean); } catch (e) {} };
+    const saveSrcs = () => { try { localStorage.setItem(SRC_KEY, JSON.stringify(srcSaved)); } catch (e) {} };
+    const addSrc = n => { n = String(n || '').trim(); if (n && !srcSaved.some(x => norm(x) === norm(n))) { srcSaved.push(n); saveSrcs(); } return (srcSaved.find(x => norm(x) === norm(n)) || n); };
     const STARTER = `== GS1
 AMAC
   Keywords
@@ -8211,7 +8216,7 @@ Ethics
     Challenges of Corruption
 == Other
 Miscellaneous`;
-    let rows = [], tax = [], db = null, loaded = false, root = null;
+    let rows = [], tax = [], db = null, loaded = false, loading = false, root = null;
     const ui = { gs: 'ALL', topic: 'ALL', sub: 'ALL', subject: 'ALL', source: 'ALL', issue: 'ALL', q: '', open: {}, panel: false, hide: false, srcName: '', issueLbl: '', pasted: '', files: [], run: { on: false, stop: false, msg: '' } };
 
     // ---------- storage ----------
@@ -8243,7 +8248,7 @@ Miscellaneous`;
     function loadTax() { let t = ''; try { t = localStorage.getItem(TAX_KEY) || ''; } catch (e) {} tax = parseTax(t || STARTER); if (!tax.length) tax = parseTax(STARTER); }
     function saveTax(text) { const p = parseTax(text); if (!p.length) return false; try { localStorage.setItem(TAX_KEY, text); } catch (e) {} tax = p; return true; }
     async function load() {
-        loadTax();
+        if (loading) return; loading = true; loadTax(); loadSrcs();
         try { db = await openDb(); rows = await dbAll(); } catch (e) { rows = []; console.warn('[CA] storage unavailable', e); }
         loaded = true; render();
     }
@@ -8339,7 +8344,7 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
     const setMsg = t => { ui.run.msg = t; const el = root && root.querySelector('#cah-msg'); if (el) el.textContent = t; };
     async function runAdd() {
         const src = ui.srcName.trim();
-        if (!src) { setMsg('Type the source name first (for example: The Hindu, PIB, Vision IAS Magazine).'); return; }
+        if (!src) { setMsg('Pick the source first (or add a new one).'); return; }
         if (!ui.files.length && !ui.pasted.trim()) { setMsg('Upload a PDF / image or paste the text first.'); return; }
         if (!aiOk()) { setMsg('Add a Gemini API key in the API Key Vault first.'); return; }
         ui.run = { on: true, stop: false, msg: 'Reading the file...' }; render();
@@ -8376,7 +8381,8 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
     }
 
     // ---------- view ----------
-    const srcOrder = () => { const first = {}; rows.forEach(r => { first[r.src] = Math.min(first[r.src] === undefined ? Infinity : first[r.src], r.ts); }); return Object.keys(first).sort((a, b) => first[a] - first[b]); };
+    const srcOrder = () => { const first = {}; rows.forEach(r => { first[r.src] = Math.min(first[r.src] === undefined ? Infinity : first[r.src], r.ts); }); const extra = Object.keys(first).filter(s => !srcSaved.includes(s)).sort((a, b) => first[a] - first[b]); return srcSaved.filter(s => first[s] !== undefined).concat(extra); };
+    const allSrcs = () => srcSaved.concat(srcOrder().filter(s => !srcSaved.includes(s)));
     const topicOrder = s => ((tax.find(t => t.name === s) || { topics: [] }).topics).map(t => t.name);
     const byOrder = (arr, order) => arr.sort((a, b) => (order.indexOf(a) < 0 ? 999 : order.indexOf(a)) - (order.indexOf(b) < 0 ? 999 : order.indexOf(b)));
     function copyText(sub, top, gs) {
@@ -8402,7 +8408,7 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
         const subsOfTopic = ui.topic === 'ALL' ? [] : (((tax.find(s => s.name === ui.subject) || { topics: [] }).topics.find(t => t.name === ui.topic)) || { subs: [] }).subs;
         if (ui.sub !== 'ALL' && !subsOfTopic.includes(ui.sub)) ui.sub = 'ALL';
         const inSub = (r, p) => (r.sub || '') === p || (r.sub || '').startsWith(p + ' > ');
-        if (ui.source !== 'ALL' && !so.includes(ui.source)) ui.source = 'ALL';
+        if (ui.source !== 'ALL' && !allSrcs().includes(ui.source)) ui.source = 'ALL';
         const nq = norm(ui.q), list = rows.filter(r => (ui.gs === 'ALL' || gsOf(r.subject) === ui.gs) && (ui.subject === 'ALL' || r.subject === ui.subject) && (ui.topic === 'ALL' || r.topic === ui.topic) && (ui.sub === 'ALL' || inSub(r, ui.sub)) && (ui.source === 'ALL' || r.src === ui.source) && (ui.issue === 'ALL' || r.issue === ui.issue) && (!nq || norm(r.text).includes(nq)) && !(ui.hide && r.read));
         let h = `<div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2"><div><div class="text-sm font-bold text-sky-300 flex items-center gap-2"><i class="fa-solid fa-newspaper"></i> Current Affairs <span class="text-[11px] font-normal text-gray-500">headings sorted by subject, topic and source</span></div>
@@ -8414,9 +8420,10 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
         if (ui.panel || ui.run.on || !rows.length) {
             h += `<div class="rounded-lg border border-sky-500/30 bg-sky-950/20 p-3 space-y-2 text-xs">
               <div class="grid sm:grid-cols-2 gap-2">
-                <label class="space-y-1"><span class="text-gray-300 font-semibold">Source name *</span><input id="cah-src" list="cah-srclist" value="${esc(ui.srcName)}" placeholder="e.g. The Hindu, PIB, Vision IAS Monthly" class="${sel} w-full"><datalist id="cah-srclist">${so.map(s => `<option value="${esc(s)}">`).join('')}</datalist></label>
+                <div class="space-y-1"><span class="text-gray-300 font-semibold">Source *</span><div class="flex flex-wrap gap-1.5">${allSrcs().map(s => `<button type="button" data-cah="pick" data-s="${esc(s)}" class="px-2.5 py-1 rounded-lg border ${ui.srcName === s ? 'bg-emerald-600 text-white border-emerald-400' : 'border-gray-600 text-gray-300 hover:border-sky-400'}">${esc(s)}</button>`).join('')}<button type="button" data-cah="srcs" class="px-2 py-1 text-sky-300 hover:underline"><i class="fa-solid fa-pen"></i> edit list</button></div>
+                  <div class="flex gap-2 pt-1"><input id="cah-newsrc" placeholder="another source name" class="${sel} w-52"><button type="button" data-cah="newsrc" class="px-2.5 py-1 rounded-lg bg-gray-700 hover:bg-gray-600 text-white">+ Add &amp; select</button></div></div>
                 <label class="space-y-1"><span class="text-gray-300 font-semibold">Issue / date (optional)</span><input id="cah-issue" value="${esc(ui.issueLbl)}" placeholder="e.g. 22 Dec 2026 or December issue" class="${sel} w-full"></label></div>
-              <label class="block space-y-1"><span class="text-gray-300 font-semibold">PDF / image / text file (several allowed)</span><input id="cah-file" type="file" multiple accept=".pdf,image/*,.txt,.md" class="block w-full text-gray-300 file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-gray-700 file:text-gray-100"></label>
+              <label class="block space-y-1"><span class="text-gray-300 font-semibold">PDF / image / text file (several allowed)</span><input id="cah-file" type="file" multiple accept=".pdf,image/*,.txt,.md" class="block w-full text-gray-300 file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-gray-700 file:text-gray-100"><span id="cah-fnames" class="text-[11px] text-emerald-300">${esc(ui.files.map(f => f.name).join(', '))}</span></label>
               <label class="block space-y-1"><span class="text-gray-300 font-semibold">...or paste text</span><textarea id="cah-paste" rows="3" placeholder="Paste headings or a page of text" class="${sel} w-full">${esc(ui.pasted)}</textarea></label>
               <div class="flex flex-wrap items-center gap-3">${ui.run.on ? '<button type="button" data-cah="stop" class="px-3 py-1.5 bg-red-600 text-white rounded-lg font-bold">Stop</button>' : '<button type="button" data-cah="run" class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold"><i class="fa-solid fa-wand-magic-sparkles"></i> Read &amp; sort</button>'}
                 <span id="cah-msg" class="text-gray-300">${esc(ui.run.msg)}</span></div>
@@ -8427,7 +8434,7 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
             <select id="cah-f-sub" class="${sel}"><option value="ALL">All subjects</option>${subjectsOfGs.filter(s => s !== OTHER || ui.gs === 'ALL' || ui.gs === 'Other').map(s => `<option value="${esc(s)}" ${ui.subject === s ? 'selected' : ''}>${esc(s)}${rows.some(r => r.subject === s) ? ' (' + rows.filter(r => r.subject === s).length + ')' : ''}</option>`).join('')}</select>
             <select id="cah-f-top" class="${sel}" ${ui.subject === 'ALL' ? 'disabled' : ''}><option value="ALL">All topics</option>${topicsOfSub.map(t => `<option value="${esc(t)}" ${ui.topic === t ? 'selected' : ''}>${esc(t)}${rows.some(r => r.subject === ui.subject && r.topic === t) ? ' (' + rows.filter(r => r.subject === ui.subject && r.topic === t).length + ')' : ''}</option>`).join('')}</select>
             ${(() => { let sh = ''; const cur = ui.sub === 'ALL' ? [] : ui.sub.split(' > '); for (let d = 1; d <= 12; d++) { const parent = cur.slice(0, d - 1).join(' > '); if (d > 1 && cur.length < d - 1) break; const opts = subsOfTopic.filter(p => { const pp = p.split(' > '); return pp.length === d && pp.slice(0, d - 1).join(' > ') === parent; }); if (!opts.length) break; const chosen = cur.length >= d ? cur.slice(0, d).join(' > ') : 'ALL'; sh += `<select id="cah-f-subt" data-d="${d}" class="${sel}"><option value="ALL">${d === 1 ? 'All sub-topics' : 'All under ' + esc(cur[d - 2])}</option>${opts.map(p => { const n = rows.filter(r => r.subject === ui.subject && r.topic === ui.topic && inSub(r, p)).length; return `<option value="${esc(p)}" ${chosen === p ? 'selected' : ''}>${esc(p.split(' > ').pop())}${n ? ' (' + n + ')' : ''}</option>`; }).join('')}</select>`; if (chosen === 'ALL') break; } return sh; })()}
-            <select id="cah-f-src" class="${sel}"><option value="ALL">All sources</option>${so.map(s => `<option value="${esc(s)}" ${ui.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+            <select id="cah-f-src" class="${sel}"><option value="ALL">All sources</option>${allSrcs().map(s => { const n = rows.filter(r => r.src === s).length; return `<option value="${esc(s)}" ${ui.source === s ? 'selected' : ''}>${esc(s)}${n ? ' (' + n + ')' : ''}</option>`; }).join('')}</select>
             ${issues.length ? `<select id="cah-f-iss" class="${sel}"><option value="ALL">All issues / dates</option>${issues.map(s => `<option value="${esc(s)}" ${ui.issue === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>` : ''}
             <input id="cah-q" value="${esc(ui.q)}" placeholder="Search headings (press Enter)" class="${sel} w-48">
             <label class="flex items-center gap-1"><input type="checkbox" id="cah-hide" ${ui.hide ? 'checked' : ''}> hide read</label>
@@ -8468,6 +8475,10 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
                 box.querySelector('#cah-m-ok').onclick = async () => { r.subject = S.value; r.topic = S.value === OTHER ? 'Other' : T.value; r.sub = U.value || ''; if (db) await dbPut([r]); close(); render(); };
             } });
     }
+    function srcPopup() {
+        pop({ title: 'My sources', type: 'info', html: `<div class="text-xs text-gray-300 mb-2">One source per line. These appear as buttons when you add headings and in the source filter. (Headings already saved are not changed.)</div><textarea id="cah-srcs" rows="10" class="w-full bg-black/40 border border-gray-600 rounded p-2 text-xs text-gray-100">${esc(srcSaved.join('\n'))}</textarea><button type="button" id="cah-srcs-save" class="mt-2 px-3 py-1.5 bg-sky-600 text-white rounded text-xs font-bold">Save</button>`,
+            onOpen: (box, close) => { box.querySelector('#cah-srcs-save').onclick = () => { const l = box.querySelector('#cah-srcs').value.split('\n').map(x => x.trim()).filter(Boolean); if (l.length) { srcSaved = Array.from(new Set(l)); saveSrcs(); } close(); render(); }; } });
+    }
     function taxPopup() {
         pop({ title: 'Subjects & topics', type: 'info', html: `<div class="text-xs text-gray-300 mb-2">Edit the list. <b>== GS1</b> starts a paper. Then <b>Subject</b> (no space), <b>topic</b> (2 spaces), <b>sub-topic</b> (4 spaces), deeper levels (6, 8...). The AI puts every heading under one of these.</div><textarea id="cah-tax" rows="16" style="font-family:monospace;white-space:pre" class="w-full bg-black/40 border border-gray-600 rounded p-2 text-xs text-gray-100">${esc(taxText())}</textarea><div class="flex flex-wrap gap-2 mt-2"><button type="button" id="cah-tax-save" class="px-3 py-1.5 bg-sky-600 text-white rounded text-xs font-bold">Save</button><button type="button" id="cah-tax-rs" class="px-3 py-1.5 bg-amber-600 text-white rounded text-xs font-bold">Save &amp; re-sort all headings</button></div>`,
             onOpen: (box, close) => {
@@ -8478,6 +8489,9 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
     async function onClick(e) {
         const b = e.target.closest('[data-cah]'); if (!b) return; const a = b.dataset.cah, id = b.dataset.id;
         if (a === 'panel') { ui.panel = !ui.panel; render(); }
+        else if (a === 'pick') { ui.srcName = b.dataset.s; render(); }
+        else if (a === 'newsrc') { const i = root.querySelector('#cah-newsrc'); if (i && i.value.trim()) { ui.srcName = addSrc(i.value); render(); } }
+        else if (a === 'srcs') srcPopup();
         else if (a === 'run') { runAdd(); }
         else if (a === 'stop') { ui.run.stop = true; setMsg('Stopping after this part...'); }
         else if (a === 'tax') taxPopup();
@@ -8495,14 +8509,14 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
         const t = e.target;
         if (t.id === 'cah-f-gs') { ui.gs = t.value; ui.subject = 'ALL'; ui.topic = 'ALL'; ui.sub = 'ALL'; render(); } else if (t.id === 'cah-f-sub') { ui.subject = t.value; ui.topic = 'ALL'; ui.sub = 'ALL'; render(); } else if (t.id === 'cah-f-top') { ui.topic = t.value; ui.sub = 'ALL'; render(); } else if (t.id === 'cah-f-subt') { const d = parseInt(t.dataset.d, 10) || 1; ui.sub = t.value !== 'ALL' ? t.value : (d > 1 ? ui.sub.split(' > ').slice(0, d - 1).join(' > ') : 'ALL'); render(); } else if (t.id === 'cah-f-src') { ui.source = t.value; render(); } else if (t.id === 'cah-f-iss') { ui.issue = t.value; render(); }
         else if (t.id === 'cah-q') { ui.q = t.value; render(); } else if (t.id === 'cah-hide') { ui.hide = t.checked; render(); }
-        else if (t.id === 'cah-file') ui.files = Array.from(t.files || []);
-        else if (t.id === 'cah-src') ui.srcName = t.value; else if (t.id === 'cah-issue') ui.issueLbl = t.value; else if (t.id === 'cah-paste') ui.pasted = t.value;
+        else if (t.id === 'cah-file') { ui.files = Array.from(t.files || []); const n = root.querySelector('#cah-fnames'); if (n) n.textContent = ui.files.map(f => f.name).join(', '); }
+        else if (t.id === 'cah-issue') ui.issueLbl = t.value; else if (t.id === 'cah-paste') ui.pasted = t.value;
     }
     window.caRender = function () {
         const el = document.getElementById('ca-root'); if (!el) return;
-        if (root !== el) { root = el; el.onclick = onClick; el.onchange = onChange; el.oninput = e => { const t = e.target; if (t.id === 'cah-src') ui.srcName = t.value; else if (t.id === 'cah-issue') ui.issueLbl = t.value; else if (t.id === 'cah-paste') ui.pasted = t.value; }; el.onkeydown = e => { if (e.key === 'Enter' && e.target.id === 'cah-q') { ui.q = e.target.value; render(); } };
+        if (root !== el) { root = el; el.onclick = onClick; el.onchange = onChange; el.oninput = e => { const t = e.target; if (t.id === 'cah-issue') ui.issueLbl = t.value; else if (t.id === 'cah-paste') ui.pasted = t.value; }; el.onkeydown = e => { if (e.key === 'Enter' && e.target.id === 'cah-q') { ui.q = e.target.value; render(); } };
             el.addEventListener('toggle', e => { const d = e.target; if (d && d.dataset && d.dataset.open) ui.open[d.dataset.open.replace(/&amp;/g, '&')] = d.open; }, true); }
-        if (!loaded && !db) load(); else render();
+        if (!loaded) { render(); load(); } else render();
     };
 })();
 </script>
