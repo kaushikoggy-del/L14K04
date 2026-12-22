@@ -8212,7 +8212,7 @@ Ethics
 == Other
 Miscellaneous`;
     let rows = [], tax = [], db = null, loaded = false, root = null;
-    const ui = { gs: 'ALL', topic: 'ALL', subject: 'ALL', source: 'ALL', issue: 'ALL', q: '', open: {}, panel: false, hide: false, srcName: '', issueLbl: '', pasted: '', files: [], run: { on: false, stop: false, msg: '' } };
+    const ui = { gs: 'ALL', topic: 'ALL', sub: 'ALL', subject: 'ALL', source: 'ALL', issue: 'ALL', q: '', open: {}, panel: false, hide: false, srcName: '', issueLbl: '', pasted: '', files: [], run: { on: false, stop: false, msg: '' } };
 
     // ---------- storage ----------
     const openDb = () => new Promise((res, rej) => { const r = indexedDB.open('cah_v1', 1); r.onupgradeneeded = () => { r.result.createObjectStore('h', { keyPath: 'id' }); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -8252,19 +8252,19 @@ Miscellaneous`;
         if (!S) return { s: OTHER, t: 'Other', u: '' };
         const nt = norm(t), T = S.topics.find(x => norm(x.name) === nt) || (nt ? S.topics.find(x => norm(x.name).includes(nt) || nt.includes(norm(x.name))) : null);
         if (!T) return { s: S.name, t: 'Other', u: '' };
-        const nu = norm(String(u || '').split('>').pop()), U = nu ? T.subs.find(x => norm(x.split(' > ').pop()) === nu) : null;
+        const nfull = norm(String(u || '').replace(/>/g, ' ')), nu = norm(String(u || '').split('>').pop()), U = nu ? (T.subs.find(x => norm(x.replace(/ > /g, ' ')) === nfull) || T.subs.find(x => norm(x.split(' > ').pop()) === nu)) : null;
         return { s: S.name, t: T.name, u: U || '' };
     }
 
     // ---------- AI ----------
-    const taxForPrompt = () => tax.map(s => `- ${s.name} [${s.gs || 'Other'}]: ` + s.topics.map(t => t.name + (t.subs.length ? ' (sub-topics: ' + t.subs.map(u => u.split(' > ').pop()).join('; ') + ')' : '')).concat(['Other']).join(' | ')).join('\n');
+    const taxForPrompt = () => tax.map(s => `- ${s.name} [${s.gs || 'Other'}]: ` + s.topics.map(t => t.name + (t.subs.length ? ' (sub-topics: ' + t.subs.join('; ') + ')' : '')).concat(['Other']).join(' | ')).join('\n');
     function sortPrompt(src, text) {
         return `You are helping a UPSC aspirant organise current affairs. The text below comes from "${src}" (a magazine, newspaper or notes).
 
 TASK: list ONLY the news / article HEADINGS (the title of each news item, editorial, explainer or analysis) and put each under the best SUBJECT and TOPIC from the list below.
 IGNORE completely: page headers and footers, page numbers, dates, the publisher / coaching name, phone numbers, website and social handles, advertisements, section banners (like "Polity", "Prelims Pointers"), bylines, the body paragraphs, sub-headings inside an article, quiz questions and tables. If one heading is broken over two lines, join it. Keep the heading words as printed (do not rewrite or shorten them).
 
-SUBJECTS, their TOPICS and sub-topics (copy the names exactly; "s" = subject, "t" = topic, "u" = sub-topic only if one clearly fits, else ""; use topic "Other" if no topic of that subject fits; if no subject fits, subject "Other"; a heading about "Keywords" style facts goes to the topic that fits best, not to "Keywords" unless it is just a list of key terms):
+SUBJECTS, their TOPICS and sub-topics (copy the names exactly; "s" = subject, "t" = topic, "u" = the sub-topic written EXACTLY as in the list (with its " > " path when it is nested) only if one clearly fits, else ""; use topic "Other" if no topic of that subject fits; if no subject fits, subject "Other"; a heading about "Keywords" style facts goes to the topic that fits best, not to "Keywords" unless it is just a list of key terms):
 ${taxForPrompt()}
 
 Return ONLY a JSON array, no commentary: [{"h":"heading text","s":"Subject","t":"Topic","u":"Sub-topic or empty"}]
@@ -8384,7 +8384,7 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
         const subs = [...tax.map(s => s.name), ...Array.from(new Set(rows.map(r => r.subject))).filter(s => !tax.some(t => t.name === s))].filter(s => (!sub || s === sub) && (!gs || gs === 'ALL' || gsOf(s) === gs));
         subs.forEach(s => {
             const rs = rows.filter(r => r.subject === s && (!top || r.topic === top)); if (!rs.length) return; out += (out ? '\n' : '') + s.toUpperCase() + '\n';
-            byOrder(Array.from(new Set(rs.map(r => r.topic))), topicOrder(s)).forEach(t => { out += '\n' + t + '\n'; so.forEach(sr => { const h = rs.filter(r => r.topic === t && r.src === sr); if (h.length) out += sr + '\n' + h.map(r => '- ' + (r.sub ? '[' + r.sub.split(' > ').pop() + '] ' : '') + r.text).join('\n') + '\n'; }); });
+            byOrder(Array.from(new Set(rs.map(r => r.topic))), topicOrder(s)).forEach(t => { out += '\n' + t + '\n'; so.forEach(sr => { const h = rs.filter(r => r.topic === t && r.src === sr); if (h.length) out += sr + '\n' + h.map(r => '- ' + (r.sub ? '[' + r.sub.split(' > ').join(' > ') + '] ' : '') + r.text).join('\n') + '\n'; }); });
         });
         return out.trim();
     }
@@ -8399,8 +8399,11 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
         if (ui.subject !== 'ALL' && !subjectsOfGs.includes(ui.subject)) ui.subject = 'ALL';
         const topicsOfSub = ui.subject === 'ALL' ? [] : [...topicOrder(ui.subject), 'Other'];
         if (ui.topic !== 'ALL' && !topicsOfSub.includes(ui.topic)) ui.topic = 'ALL';
+        const subsOfTopic = ui.topic === 'ALL' ? [] : (((tax.find(s => s.name === ui.subject) || { topics: [] }).topics.find(t => t.name === ui.topic)) || { subs: [] }).subs;
+        if (ui.sub !== 'ALL' && !subsOfTopic.includes(ui.sub)) ui.sub = 'ALL';
+        const inSub = (r, p) => (r.sub || '') === p || (r.sub || '').startsWith(p + ' > ');
         if (ui.source !== 'ALL' && !so.includes(ui.source)) ui.source = 'ALL';
-        const nq = norm(ui.q), list = rows.filter(r => (ui.gs === 'ALL' || gsOf(r.subject) === ui.gs) && (ui.subject === 'ALL' || r.subject === ui.subject) && (ui.topic === 'ALL' || r.topic === ui.topic) && (ui.source === 'ALL' || r.src === ui.source) && (ui.issue === 'ALL' || r.issue === ui.issue) && (!nq || norm(r.text).includes(nq)) && !(ui.hide && r.read));
+        const nq = norm(ui.q), list = rows.filter(r => (ui.gs === 'ALL' || gsOf(r.subject) === ui.gs) && (ui.subject === 'ALL' || r.subject === ui.subject) && (ui.topic === 'ALL' || r.topic === ui.topic) && (ui.sub === 'ALL' || inSub(r, ui.sub)) && (ui.source === 'ALL' || r.src === ui.source) && (ui.issue === 'ALL' || r.issue === ui.issue) && (!nq || norm(r.text).includes(nq)) && !(ui.hide && r.read));
         let h = `<div class="bg-card p-4 rounded-xl border border-gray-700/60 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2"><div><div class="text-sm font-bold text-sky-300 flex items-center gap-2"><i class="fa-solid fa-newspaper"></i> Current Affairs <span class="text-[11px] font-normal text-gray-500">headings sorted by subject, topic and source</span></div>
             <div class="text-[11px] text-gray-500">${rows.length} headings from ${so.length} source${so.length === 1 ? '' : 's'}. Upload a magazine / newspaper PDF, type its name, and the site picks out only the headings.</div></div>
@@ -8423,6 +8426,7 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
             <select id="cah-f-gs" class="${sel}"><option value="ALL">All papers (GS1-GS4)</option>${gsList().map(g => `<option value="${esc(g)}" ${ui.gs === g ? 'selected' : ''}>${esc(g === 'Other' ? 'Other / Misc' : g)}</option>`).join('')}</select>
             <select id="cah-f-sub" class="${sel}"><option value="ALL">All subjects</option>${subjectsOfGs.filter(s => s !== OTHER || ui.gs === 'ALL' || ui.gs === 'Other').map(s => `<option value="${esc(s)}" ${ui.subject === s ? 'selected' : ''}>${esc(s)}${rows.some(r => r.subject === s) ? ' (' + rows.filter(r => r.subject === s).length + ')' : ''}</option>`).join('')}</select>
             <select id="cah-f-top" class="${sel}" ${ui.subject === 'ALL' ? 'disabled' : ''}><option value="ALL">All topics</option>${topicsOfSub.map(t => `<option value="${esc(t)}" ${ui.topic === t ? 'selected' : ''}>${esc(t)}${rows.some(r => r.subject === ui.subject && r.topic === t) ? ' (' + rows.filter(r => r.subject === ui.subject && r.topic === t).length + ')' : ''}</option>`).join('')}</select>
+            ${subsOfTopic.length ? `<select id="cah-f-subt" class="${sel}"><option value="ALL">All sub-topics</option>${subsOfTopic.map(p => { const parts = p.split(' > '), n = rows.filter(r => r.subject === ui.subject && r.topic === ui.topic && inSub(r, p)).length; return `<option value="${esc(p)}" ${ui.sub === p ? 'selected' : ''}>${'\u00A0\u00A0\u00A0'.repeat(parts.length - 1)}${parts.length > 1 ? '\u2514 ' : ''}${esc(parts[parts.length - 1])}${n ? ' (' + n + ')' : ''}</option>`; }).join('')}</select>` : ''}
             <select id="cah-f-src" class="${sel}"><option value="ALL">All sources</option>${so.map(s => `<option value="${esc(s)}" ${ui.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
             ${issues.length ? `<select id="cah-f-iss" class="${sel}"><option value="ALL">All issues / dates</option>${issues.map(s => `<option value="${esc(s)}" ${ui.issue === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>` : ''}
             <input id="cah-q" value="${esc(ui.q)}" placeholder="Search headings (press Enter)" class="${sel} w-48">
@@ -8443,7 +8447,7 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
                 h += `<div class="border-l-2 border-sky-500/50 pl-3 space-y-2"><div class="flex items-center justify-between"><div class="text-sm font-bold text-sky-300">${esc(t)} <span class="text-[11px] font-normal text-gray-500">(${ts.length})</span></div><button type="button" data-cah="copy" data-s="${esc(s)}" data-t="${esc(t)}" class="text-[11px] text-gray-400 hover:text-sky-300">Copy</button></div>`;
                 so.forEach(sr => {
                     const hs = ts.filter(r => r.src === sr); if (!hs.length) return; const iss = Array.from(new Set(hs.map(r => r.issue).filter(Boolean)));
-                    h += `<div><div class="text-xs font-bold text-amber-300">${esc(sr)}${iss.length ? ` <span class="font-normal text-gray-500">&middot; ${esc(iss.join(', '))}</span>` : ''}</div><ul class="mt-1 space-y-1">${hs.map(r => `<li class="flex items-start gap-2 text-[13px] ${r.read ? 'opacity-50' : 'text-gray-200'}"><button type="button" data-cah="read" data-id="${r.id}" title="Mark read / unread" class="mt-0.5 text-gray-500 hover:text-emerald-400"><i class="fa-${r.read ? 'solid fa-circle-check text-emerald-400' : 'regular fa-circle'}"></i></button><span class="flex-1 ${r.read ? 'line-through' : ''}">${r.sub ? `<span class="text-[10px] text-gray-400 border border-gray-600 rounded px-1 mr-1">${esc(r.sub.split(' > ').pop())}</span>` : ''}${esc(r.text)}</span><button type="button" data-cah="move" data-id="${r.id}" title="Move to another subject / topic" class="text-gray-500 hover:text-sky-300"><i class="fa-solid fa-arrows-up-down-left-right"></i></button><button type="button" data-cah="del" data-id="${r.id}" title="Delete" class="text-gray-500 hover:text-red-400"><i class="fa-solid fa-xmark"></i></button></li>`).join('')}</ul></div>`;
+                    h += `<div><div class="text-xs font-bold text-amber-300">${esc(sr)}${iss.length ? ` <span class="font-normal text-gray-500">&middot; ${esc(iss.join(', '))}</span>` : ''}</div><ul class="mt-1 space-y-1">${hs.map(r => `<li class="flex items-start gap-2 text-[13px] ${r.read ? 'opacity-50' : 'text-gray-200'}"><button type="button" data-cah="read" data-id="${r.id}" title="Mark read / unread" class="mt-0.5 text-gray-500 hover:text-emerald-400"><i class="fa-${r.read ? 'solid fa-circle-check text-emerald-400' : 'regular fa-circle'}"></i></button><span class="flex-1 ${r.read ? 'line-through' : ''}">${r.sub ? `<span class="text-[10px] text-gray-400 border border-gray-600 rounded px-1 mr-1">${esc(r.sub.split(' > ').join(' \u203A '))}</span>` : ''}${esc(r.text)}</span><button type="button" data-cah="move" data-id="${r.id}" title="Move to another subject / topic" class="text-gray-500 hover:text-sky-300"><i class="fa-solid fa-arrows-up-down-left-right"></i></button><button type="button" data-cah="del" data-id="${r.id}" title="Delete" class="text-gray-500 hover:text-red-400"><i class="fa-solid fa-xmark"></i></button></li>`).join('')}</ul></div>`;
                 });
                 h += '</div>';
             });
@@ -8489,7 +8493,7 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
     }
     function onChange(e) {
         const t = e.target;
-        if (t.id === 'cah-f-gs') { ui.gs = t.value; ui.subject = 'ALL'; ui.topic = 'ALL'; render(); } else if (t.id === 'cah-f-sub') { ui.subject = t.value; ui.topic = 'ALL'; render(); } else if (t.id === 'cah-f-top') { ui.topic = t.value; render(); } else if (t.id === 'cah-f-src') { ui.source = t.value; render(); } else if (t.id === 'cah-f-iss') { ui.issue = t.value; render(); }
+        if (t.id === 'cah-f-gs') { ui.gs = t.value; ui.subject = 'ALL'; ui.topic = 'ALL'; ui.sub = 'ALL'; render(); } else if (t.id === 'cah-f-sub') { ui.subject = t.value; ui.topic = 'ALL'; ui.sub = 'ALL'; render(); } else if (t.id === 'cah-f-top') { ui.topic = t.value; ui.sub = 'ALL'; render(); } else if (t.id === 'cah-f-subt') { ui.sub = t.value; render(); } else if (t.id === 'cah-f-src') { ui.source = t.value; render(); } else if (t.id === 'cah-f-iss') { ui.issue = t.value; render(); }
         else if (t.id === 'cah-q') { ui.q = t.value; render(); } else if (t.id === 'cah-hide') { ui.hide = t.checked; render(); }
         else if (t.id === 'cah-file') ui.files = Array.from(t.files || []);
         else if (t.id === 'cah-src') ui.srcName = t.value; else if (t.id === 'cah-issue') ui.issueLbl = t.value; else if (t.id === 'cah-paste') ui.pasted = t.value;
