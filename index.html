@@ -7884,9 +7884,16 @@ Return ONLY a JSON array with ONE object:
     const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
     const pop = o => (window.showPopup || (() => {}))(o);
     const OTHER = 'Other / not matched', TAX_KEY = 'cah_tax_v2', SRC_KEY = 'cah_sources_v1';
-    const DEFAULT_SRCS = ['Nuance Brief', 'Mine', 'Saarthi', 'CAVA', 'Satvik Bhan', 'Daily News'];
+    const DEFAULT_SRCS = ['Nuance Brief', 'Mine', 'Saarthi', 'CAVA', 'Satvik Bhan', 'Daily News', 'Vajiram Prism', 'Saarthi Prism'];
+    const SRC_NEW = [['Vajiram Prism', 'Saarthi Prism']];   // names added later: appended once to an already-saved list
     let srcSaved = DEFAULT_SRCS.slice();
-    const loadSrcs = () => { try { const a = JSON.parse(localStorage.getItem(SRC_KEY) || 'null'); if (Array.isArray(a) && a.length) srcSaved = a.map(String).filter(Boolean); } catch (e) {} };
+    const loadSrcs = () => {
+        try {
+            const a = JSON.parse(localStorage.getItem(SRC_KEY) || 'null'); if (Array.isArray(a) && a.length) srcSaved = a.map(String).filter(Boolean);
+            const seen = parseInt(localStorage.getItem(SRC_KEY + '_ver') || '1', 10) || 1;   // 1 = first list (6 names)
+            if (seen < SRC_NEW.length + 1) { SRC_NEW.slice(seen - 1).forEach(g => g.forEach(n => { if (!srcSaved.some(x => norm(x) === norm(n))) srcSaved.push(n); })); localStorage.setItem(SRC_KEY, JSON.stringify(srcSaved)); localStorage.setItem(SRC_KEY + '_ver', String(SRC_NEW.length + 1)); }
+        } catch (e) {}
+    };
     const saveSrcs = () => { try { localStorage.setItem(SRC_KEY, JSON.stringify(srcSaved)); } catch (e) {} };
     const addSrc = n => { n = String(n || '').trim(); if (n && !srcSaved.some(x => norm(x) === norm(n))) { srcSaved.push(n); saveSrcs(); } return (srcSaved.find(x => norm(x) === norm(n)) || n); };
     const STARTER = `== GS1
