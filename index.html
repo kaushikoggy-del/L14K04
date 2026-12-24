@@ -7884,6 +7884,7 @@ Return ONLY a JSON array with ONE object:
     const hash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
     const pop = o => (window.showPopup || (() => {}))(o);
     const OTHER = 'Other / not matched', TAX_KEY = 'cah_tax_v2', SRC_KEY = 'cah_sources_v1';
+    const MONTH_CHIPS = ['Nov 2026', 'Dec 2026', 'Jan 2027', 'Feb 2027', 'Mar 2027'];
     const DEFAULT_SRCS = ['Nuance Brief', 'Mine', 'Saarthi', 'CAVA', 'Satvik Bhan', 'Daily News', 'Vajiram Prism', 'Saarthi Prism'];
     const SRC_NEW = [['Vajiram Prism', 'Saarthi Prism']];   // names added later: appended once to an already-saved list
     let srcSaved = DEFAULT_SRCS.slice();
@@ -8405,7 +8406,9 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
         if (!root) return;
         if (!loaded) { root.innerHTML = '<div class="text-xs text-gray-400 p-4">Loading Current Affairs...</div>'; return; }
         const sel = 'bg-black/40 border border-gray-600 rounded-lg px-2 py-1.5 text-xs text-gray-100';
-        const so = srcOrder(), issues = Array.from(new Set(rows.map(r => r.issue).filter(Boolean)));
+        const so = srcOrder(), MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+        const monKey = l => { const m = String(l).trim().toLowerCase().match(/^([a-z]{3})[a-z]*\.?\s+(\d{4})$/); return m && MON.includes(m[1]) ? parseInt(m[2], 10) * 12 + MON.indexOf(m[1]) : null; };
+        const issues = Array.from(new Set(rows.map(r => r.issue).filter(Boolean))); { const mo = issues.filter(l => monKey(l) !== null).sort((a, b) => monKey(b) - monKey(a)), ot = issues.filter(l => monKey(l) === null); issues.length = 0; issues.push(...mo, ...ot); }
         const subsPresent = Array.from(new Set(rows.map(r => r.subject)));
         if (ui.gs !== 'ALL' && !gsList().includes(ui.gs)) ui.gs = 'ALL';
         const subjectsOfGs = [...tax.map(s => s.name), OTHER].filter(s => ui.gs === 'ALL' || gsOf(s) === ui.gs);
@@ -8429,7 +8432,7 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
               <div class="grid sm:grid-cols-2 gap-2">
                 <div class="space-y-1"><span class="text-gray-300 font-semibold">Source *</span><div class="flex flex-wrap gap-1.5">${allSrcs().map(s => `<button type="button" data-cah="pick" data-s="${esc(s)}" class="px-2.5 py-1 rounded-lg border ${ui.srcName === s ? 'bg-emerald-600 text-white border-emerald-400' : 'border-gray-600 text-gray-300 hover:border-sky-400'}">${esc(s)}</button>`).join('')}<button type="button" data-cah="srcs" class="px-2 py-1 text-sky-300 hover:underline"><i class="fa-solid fa-pen"></i> edit list</button></div>
                   <div class="flex gap-2 pt-1"><input id="cah-newsrc" placeholder="another source name" class="${sel} w-52"><button type="button" data-cah="newsrc" class="px-2.5 py-1 rounded-lg bg-gray-700 hover:bg-gray-600 text-white">+ Add &amp; select</button></div></div>
-                <label class="space-y-1"><span class="text-gray-300 font-semibold">Issue / date (optional)</span><input id="cah-issue" value="${esc(ui.issueLbl)}" placeholder="e.g. 22 Dec 2026 or December issue" class="${sel} w-full"></label></div>
+                <label class="space-y-1"><span class="text-gray-300 font-semibold">Issue / date (optional)</span><input id="cah-issue" value="${esc(ui.issueLbl)}" placeholder="e.g. 22 Dec 2026 or December issue" class="${sel} w-full"><div class="flex flex-wrap gap-1.5 pt-1">${MONTH_CHIPS.map(m => `<button type="button" data-cah="month" data-m="${esc(m)}" class="px-2 py-0.5 rounded-lg border ${ui.issueLbl === m ? 'bg-emerald-600 text-white border-emerald-400' : 'border-gray-600 text-gray-300 hover:border-sky-400'}">${esc(m)}</button>`).join('')}</div></label></div>
               <label class="block space-y-1"><span class="text-gray-300 font-semibold">PDF / image / text file (several allowed)</span><input id="cah-file" type="file" multiple accept=".pdf,image/*,.txt,.md" class="block w-full text-gray-300 file:mr-3 file:px-3 file:py-1.5 file:rounded-lg file:border-0 file:bg-gray-700 file:text-gray-100"><span id="cah-fnames" class="text-[11px] text-emerald-300">${esc(ui.files.map(f => f.name).join(', '))}</span></label>
               <label class="block space-y-1"><span class="text-gray-300 font-semibold">...or paste text</span><textarea id="cah-paste" rows="3" placeholder="Paste headings or a page of text" class="${sel} w-full">${esc(ui.pasted)}</textarea></label>
               <div class="flex flex-wrap items-center gap-3">${ui.run.on ? '<button type="button" data-cah="stop" class="px-3 py-1.5 bg-red-600 text-white rounded-lg font-bold">Stop</button>' : '<button type="button" data-cah="run" class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold"><i class="fa-solid fa-wand-magic-sparkles"></i> Read &amp; sort</button>'}
@@ -8496,6 +8499,7 @@ ${text ? '\nTEXT:\n' + text : '\n(The pages are attached as images.)'}`;
     async function onClick(e) {
         const b = e.target.closest('[data-cah]'); if (!b) return; const a = b.dataset.cah, id = b.dataset.id;
         if (a === 'panel') { ui.panel = !ui.panel; render(); }
+        else if (a === 'month') { ui.issueLbl = ui.issueLbl === b.dataset.m ? '' : b.dataset.m; render(); }
         else if (a === 'pick') { ui.srcName = b.dataset.s; render(); }
         else if (a === 'newsrc') { const i = root.querySelector('#cah-newsrc'); if (i && i.value.trim()) { ui.srcName = addSrc(i.value); render(); } }
         else if (a === 'srcs') srcPopup();
